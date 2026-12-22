@@ -1,0 +1,73 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function staffDoc() {
+      return get(/databases/$(database)/documents/staff/$(request.auth.uid)).data;
+    }
+
+    function hasRole(role) {
+      return isSignedIn() && staffDoc().role == role;
+    }
+
+    function isManager() {
+      return hasRole('manager');
+    }
+
+    // Staff profiles & payroll
+    match /staff/{staffId} {
+      allow read: if isSignedIn();
+      allow create, delete: if isManager();
+      allow update: if isManager()
+        || (isSignedIn() && request.auth.uid == staffId
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['onShift', 'shiftStartedAt']));
+    }
+
+    // Dining tables & reservations
+    match /tables/{tableId} {
+      allow read: if isSignedIn();
+      allow write: if isManager() || hasRole('waiter');
+    }
+
+    // Grill menu dishes (Manager manages catalog; Kitchen can toggle availability)
+    match /menu_dishes/{dishId} {
+      allow read: if isSignedIn();
+      allow create, delete: if isManager();
+      allow update: if isManager() || hasRole('kitchen');
+    }
+
+    // Grill orders & Kitchen Display (KDS)
+    match /orders/{orderId} {
+      allow read: if isSignedIn();
+      allow create: if isManager() || hasRole('waiter');
+      allow update: if isManager() || hasRole('waiter') || hasRole('kitchen');
+      allow delete: if isManager();
+    }
+
+    // Raw materials & stock alerts
+    match /raw_materials/{materialId} {
+      allow read: if isSignedIn();
+      allow create, delete: if isManager() || hasRole('procurement');
+      allow update: if isManager() || hasRole('procurement') || hasRole('kitchen');
+    }
+
+    // Purchase orders — Manager approval enforced
+    match /purchase_orders/{poId} {
+      allow read: if isManager() || hasRole('procurement') || hasRole('kitchen');
+      allow create: if isManager() || hasRole('procurement');
+      allow update: if isManager()
+        || (hasRole('procurement') && resource.data.status == 'approved' && request.resource.data.status == 'received');
+      allow delete: if isManager();
+    }
+
+    // Attendance & shift records
+    match /attendance/{recordId} {
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn();
+      allow delete: if isManager();
+    }
+  }
+}
