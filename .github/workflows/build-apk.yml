@@ -36,12 +36,30 @@ jobs:
       - name: Run unit and widget tests
         run: flutter test
 
-      - name: Build Android Release APK
-        run: flutter build apk --release
+      - name: Build Android Release APK (Universal & Split ABIs)
+        run: |
+          flutter build apk --release
+          cp build/app/outputs/flutter-apk/app-release.apk Brisket-v1.0.0.apk
+          flutter build apk --release --split-per-abi
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk Brisket-v1.0.0-arm64.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: brisket-release-apk
-          path: build/app/outputs/flutter-apk/app-release.apk
+          path: |
+            Brisket-v1.0.0.apk
+            Brisket-v1.0.0-arm64.apk
           retention-days: 30
+
+      - name: Publish APK to GitHub Release v1.0.0
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view v1.0.0 >/dev/null 2>&1; then
+            gh release upload v1.0.0 Brisket-v1.0.0.apk Brisket-v1.0.0-arm64.apk --clobber
+          else
+            gh release create v1.0.0 Brisket-v1.0.0.apk Brisket-v1.0.0-arm64.apk \
+              --title "Brisket v1.0.0 — تطبيق موظفي المطعم" \
+              --notes "الإصدار الجاهز للتثبيت من تطبيق Brisket لإدارة عمليات وموظفي مطعم المشويات (Flutter + Firebase، عربي RTL، بالدينار الليبي)."
+          fi
