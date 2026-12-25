@@ -185,6 +185,41 @@ void main() {
     expect(qty('rm-1'), hawariBefore);
   });
 
+  test('سعر الطبق وتوفّره مستقلان في كل فرع', () async {
+    final provider = BrisketProvider(repository: LocalBrisketRepository());
+    await provider.initialize();
+    await provider.loginWithPin('1111');
+    provider.setActiveBranch(Branch.rahba);
+    final dish = provider.menuDishes.firstWhere((d) => d.id == 'd-1-rahba');
+    await provider.saveMenuDish(
+      existingId: dish.id,
+      name: dish.name,
+      category: dish.category,
+      priceLyd: 70,
+      prepMinutes: dish.prepMinutes,
+    );
+    await provider.toggleDishAvailability(dish.id);
+    await provider.saveMenuDish(
+      name: 'طبق خاص بالرحبة',
+      category: 'مشويات فحم',
+      priceLyd: 50,
+      prepMinutes: 10,
+    );
+
+    final reopened = BrisketProvider(repository: LocalBrisketRepository());
+    await reopened.initialize();
+    await reopened.loginWithPin('1111');
+    final hawari = reopened.menuDishes.firstWhere((d) => d.id == 'd-1');
+    expect(hawari.priceLyd, 62);
+    expect(hawari.available, isTrue);
+    expect(reopened.menuDishes.length, 9);
+    reopened.setActiveBranch(Branch.rahba);
+    final rahba = reopened.menuDishes.firstWhere((d) => d.id == 'd-1-rahba');
+    expect(rahba.priceLyd, 70);
+    expect(rahba.available, isFalse);
+    expect(reopened.menuDishes.length, 10);
+  });
+
   test('نقل موظف بين الفروع يُحفظ بعد إعادة التشغيل', () async {
     final provider = BrisketProvider(repository: LocalBrisketRepository());
     await provider.initialize();
@@ -232,6 +267,7 @@ void main() {
     provider.setActiveBranch(Branch.rahba);
     expect(provider.tables.length, 8);
     expect(provider.occupiedTablesCount, 0);
+    expect(provider.menuDishes.length, 9);
     expect(provider.materials.length, 7);
     expect(provider.materials.every((m) => m.currentQty == 0), isTrue);
   });

@@ -22,7 +22,7 @@ class LocalBrisketRepository implements BrisketRepository {
   BrisketSnapshot _seedSnapshot() => BrisketSnapshot(
         staff: SeedData.initialStaff(),
         tables: SeedData.initialTables(),
-        menuDishes: List.of(SeedData.grillMenu),
+        menuDishes: SeedData.initialMenu(),
         orders: SeedData.initialOrders(),
         materials: SeedData.initialMaterials(),
         purchaseOrders: SeedData.initialPurchaseOrders(),
@@ -56,7 +56,7 @@ class LocalBrisketRepository implements BrisketRepository {
                 .map((e) =>
                     GrillDish.fromMap(Map<String, dynamic>.from(e as Map)))
                 .toList()
-            : List.of(SeedData.grillMenu),
+            : SeedData.initialMenu(),
         orders: (map['orders'] as List<dynamic>)
             .map((e) => GrillOrder.fromMap(Map<String, dynamic>.from(e as Map)))
             .toList(),

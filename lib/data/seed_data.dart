@@ -19,6 +19,11 @@ class SeedData {
     GrillDish(id: 'd-9', name: 'موهيتو ليمون نعناع طازج', category: 'مشروبات', priceLyd: 12, prepMinutes: 3),
   ];
 
+  static List<GrillDish> initialMenu() => [
+        ...grillMenu,
+        ...grillMenu.map((d) => d.forBranch(Branch.rahba)),
+      ];
+
   static List<StaffMember> initialStaff() {
     final now = DateTime.now();
     return [

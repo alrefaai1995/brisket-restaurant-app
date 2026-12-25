@@ -57,7 +57,7 @@ class FirestoreBrisketRepository implements BrisketRepository {
           tablesSnap.docs.map((d) => RestaurantTable.fromMap(d.data())).toList(),
       menuDishes: menuSnap.docs.isNotEmpty
           ? menuSnap.docs.map((d) => GrillDish.fromMap(d.data())).toList()
-          : List.of(SeedData.grillMenu),
+          : SeedData.initialMenu(),
       orders: ordersSnap.docs.map((d) => GrillOrder.fromMap(d.data())).toList(),
       materials:
           materialsSnap.docs.map((d) => RawMaterial.fromMap(d.data())).toList(),
@@ -106,7 +106,7 @@ class FirestoreBrisketRepository implements BrisketRepository {
     final seed = BrisketSnapshot(
       staff: SeedData.initialStaff(),
       tables: SeedData.initialTables(),
-      menuDishes: List.of(SeedData.grillMenu),
+      menuDishes: SeedData.initialMenu(),
       orders: SeedData.initialOrders(),
       materials: SeedData.initialMaterials(),
       purchaseOrders: SeedData.initialPurchaseOrders(),

@@ -26,6 +26,7 @@ extension GrillOrderStatusX on GrillOrderStatus {
 class GrillDish {
   const GrillDish({
     required this.id,
+    this.branch = Branch.hawari,
     required this.name,
     required this.category,
     required this.priceLyd,
@@ -34,6 +35,7 @@ class GrillDish {
   });
 
   final String id;
+  final Branch branch;
   final String name;
   final String category;
   final double priceLyd;
@@ -49,6 +51,7 @@ class GrillDish {
   }) =>
       GrillDish(
         id: id,
+        branch: branch,
         name: name ?? this.name,
         category: category ?? this.category,
         priceLyd: priceLyd ?? this.priceLyd,
@@ -56,8 +59,20 @@ class GrillDish {
         available: available ?? this.available,
       );
 
+  /// نسخة من الطبق نفسه لفرع آخر بسعر وتوفّر مستقلين.
+  GrillDish forBranch(Branch target) => GrillDish(
+        id: '$id-${target.name}',
+        branch: target,
+        name: name,
+        category: category,
+        priceLyd: priceLyd,
+        prepMinutes: prepMinutes,
+        available: available,
+      );
+
   Map<String, dynamic> toMap() => {
         'id': id,
+        'branch': branch.name,
         'name': name,
         'category': category,
         'priceLyd': priceLyd,
@@ -67,6 +82,7 @@ class GrillDish {
 
   factory GrillDish.fromMap(Map<String, dynamic> map) => GrillDish(
         id: map['id'] as String? ?? '',
+        branch: BranchX.fromCode(map['branch'] as String?),
         name: map['name'] as String? ?? '',
         category: map['category'] as String? ?? 'مشويات فحم',
         priceLyd: (map['priceLyd'] as num?)?.toDouble() ?? 0,

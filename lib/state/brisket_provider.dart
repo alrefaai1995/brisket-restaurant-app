@@ -21,7 +21,7 @@ class BrisketProvider extends ChangeNotifier {
 
   List<StaffMember> allStaff = [];
   List<RestaurantTable> allTables = [];
-  List<GrillDish> menuDishes = [];
+  List<GrillDish> allMenuDishes = [];
   List<GrillOrder> allOrders = [];
   List<RawMaterial> allMaterials = [];
   List<PurchaseOrder> allPurchaseOrders = [];
@@ -71,6 +71,8 @@ class BrisketProvider extends ChangeNotifier {
       allStaff.where((s) => s.branch == activeBranch).toList();
   List<RestaurantTable> get tables =>
       allTables.where((t) => t.branch == activeBranch).toList();
+  List<GrillDish> get menuDishes =>
+      allMenuDishes.where((d) => d.branch == activeBranch).toList();
   List<GrillOrder> get orders =>
       allOrders.where((o) => o.branch == activeBranch).toList();
   List<RawMaterial> get materials =>
@@ -132,7 +134,7 @@ class BrisketProvider extends ChangeNotifier {
   void _applySnapshot(BrisketSnapshot snap) {
     allStaff = List.of(snap.staff);
     allTables = List.of(snap.tables);
-    menuDishes = List.of(snap.menuDishes);
+    allMenuDishes = List.of(snap.menuDishes);
     allOrders = List.of(snap.orders);
     allMaterials = List.of(snap.materials);
     allPurchaseOrders = List.of(snap.purchaseOrders);
@@ -143,9 +145,17 @@ class BrisketProvider extends ChangeNotifier {
   }
 
   /// بيانات محفوظة قبل دعم الفروع: كلها تخص الهواري، فنجهّز للفرع الجديد طاولات
-  /// فارغة ونسخة من قائمة المواد برصيد صفر حتى يُدخل الرصيد الفعلي.
+  /// فارغة ونسخة من المنيو ومن قائمة المواد برصيد صفر حتى تُدخل القيم الفعلية.
   void _addMissingBranches() {
     for (final branch in Branch.values.skip(1)) {
+      if (!allMenuDishes.any((d) => d.branch == branch)) {
+        allMenuDishes = [
+          ...allMenuDishes,
+          ...allMenuDishes
+              .where((d) => d.branch == Branch.hawari)
+              .map((d) => d.forBranch(branch)),
+        ];
+      }
       if (allTables.any((t) => t.branch == branch)) continue;
       allTables = [...allTables, ...SeedData.emptyTablesFor(branch)];
       allMaterials = [
@@ -162,7 +172,7 @@ class BrisketProvider extends ChangeNotifier {
       BrisketSnapshot(
         staff: allStaff,
         tables: allTables,
-        menuDishes: menuDishes,
+        menuDishes: allMenuDishes,
         orders: allOrders,
         materials: allMaterials,
         purchaseOrders: allPurchaseOrders,
@@ -773,7 +783,7 @@ class BrisketProvider extends ChangeNotifier {
     if (priceLyd <= 0) return 'يرجى إدخال سعر صحيح بالدينار الليبي.';
 
     if (existingId != null) {
-      menuDishes = menuDishes
+      allMenuDishes = allMenuDishes
           .map(
             (d) => d.id == existingId
                 ? d.copyWith(
@@ -789,13 +799,14 @@ class BrisketProvider extends ChangeNotifier {
     } else {
       final created = GrillDish(
         id: 'd-${DateTime.now().millisecondsSinceEpoch}',
+        branch: activeBranch,
         name: name.trim(),
         category: category.trim().isEmpty ? 'مشويات فحم' : category.trim(),
         priceLyd: priceLyd,
         prepMinutes: prepMinutes > 0 ? prepMinutes : 10,
         available: available,
       );
-      menuDishes = [created, ...menuDishes];
+      allMenuDishes = [created, ...allMenuDishes];
     }
     notifyListeners();
     await _persist();
@@ -803,7 +814,7 @@ class BrisketProvider extends ChangeNotifier {
   }
 
   Future<void> toggleDishAvailability(String dishId) async {
-    menuDishes = menuDishes
+    allMenuDishes = allMenuDishes
         .map(
           (d) => d.id == dishId ? d.copyWith(available: !d.available) : d,
         )
@@ -814,7 +825,7 @@ class BrisketProvider extends ChangeNotifier {
 
   Future<String?> deleteMenuDish(String dishId) async {
     if (!isManager) return 'حذف الأصناف متاح للمدير فقط.';
-    menuDishes = menuDishes.where((d) => d.id != dishId).toList();
+    allMenuDishes = allMenuDishes.where((d) => d.id != dishId).toList();
     notifyListeners();
     await _persist();
     return null;
