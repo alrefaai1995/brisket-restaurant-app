@@ -22,7 +22,7 @@ class LocalBrisketRepository implements BrisketRepository {
   BrisketSnapshot _seedSnapshot() => BrisketSnapshot(
         staff: SeedData.initialStaff(),
         tables: SeedData.initialTables(),
-        menuDishes: List.of(SeedData.grillMenu),
+        menuDishes: SeedData.initialMenu(),
         orders: SeedData.initialOrders(),
         materials: SeedData.initialMaterials(),
         purchaseOrders: SeedData.initialPurchaseOrders(),
@@ -56,7 +56,7 @@ class LocalBrisketRepository implements BrisketRepository {
                 .map((e) =>
                     GrillDish.fromMap(Map<String, dynamic>.from(e as Map)))
                 .toList()
-            : List.of(SeedData.grillMenu),
+            : SeedData.initialMenu(),
         orders: (map['orders'] as List<dynamic>)
             .map((e) => GrillOrder.fromMap(Map<String, dynamic>.from(e as Map)))
             .toList(),
@@ -99,6 +99,19 @@ class LocalBrisketRepository implements BrisketRepository {
   }
 
   @override
+  Future<void> startSync({
+    required StaffMember viewer,
+    required void Function(CloudUpdate update) onUpdate,
+    required void Function(Object error) onError,
+  }) async {}
+
+  /// العدّادات المحلية يديرها BrisketProvider لأن الجهاز واحد.
+  @override
+  Future<int> reserveNumber(NumberSeries series) => throw UnsupportedError(
+        'أرقام الوضع المحلي تُدار في BrisketProvider',
+      );
+
+  @override
   Future<void> resetToSeedData() async {
     final seed = _seedSnapshot();
     await saveSnapshot(seed);
@@ -119,11 +132,11 @@ class LocalBrisketRepository implements BrisketRepository {
   }
 
   @override
-  Future<void> registerStaffAuthAccount({
+  Future<StaffMember> registerStaffAuthAccount({
     required StaffMember member,
     required String password,
   }) async {
-    // يُحفظ في SharedPreferences عبر saveSnapshot
+    return member; // يُحفظ في SharedPreferences عبر saveSnapshot
   }
 
   @override

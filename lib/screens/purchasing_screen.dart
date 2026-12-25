@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../core/theme/app_theme.dart';
 import '../core/utils/formatters.dart';
+import '../models/branch.dart';
 import '../models/purchase_order.dart';
 import '../services/pdf_report_service.dart';
 import '../state/brisket_provider.dart';
@@ -275,6 +276,7 @@ class _PurchasingScreenState extends State<PurchasingScreen> {
                         await PdfReportService.buildPurchasingReportPdf(
                       purchaseOrders: p.purchaseOrders,
                       lowStockMaterials: p.lowStockMaterials,
+                      branchLabel: p.activeBranch.labelAr,
                     );
                     await PdfReportService.sharePdf(
                       bytes,

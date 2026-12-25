@@ -1,73 +1,124 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    function isSignedIn() {
-      return request.auth != null;
-    }
-
-    function staffDoc() {
+    // معرّف وثيقة الموظف هو نفسه uid في Firebase Auth.
+    // من ليس له وثيقة في staff لا يقرأ ولا يكتب شيئاً، حتى لو سجّل الدخول.
+    function me() {
       return get(/databases/$(database)/documents/staff/$(request.auth.uid)).data;
     }
-
-    function hasRole(role) {
-      return isSignedIn() && staffDoc().role == role;
+    function isStaff() {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/staff/$(request.auth.uid));
     }
-
     function isManager() {
-      return hasRole('manager');
+      return isStaff() && me().role == 'manager';
+    }
+    function hasRole(role) {
+      return isStaff() && me().role == role;
     }
 
-    // Staff profiles & payroll
+    // المدير يعمل على كل الفروع، وغيره على فرعه فقط
+    function canReadBranch() {
+      return isManager() || (isStaff() && resource.data.branch == me().branch);
+    }
+    function createsInMyBranch() {
+      return request.resource.data.branch == me().branch;
+    }
+    // تعديل سجل في فرعي دون نقله لفرع آخر، وفي الحقول المسموحة فقط
+    function editsInMyBranch(fields) {
+      return resource.data.branch == me().branch && changesOnly(fields);
+    }
+    function changesOnly(fields) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(fields);
+    }
+
+    // الموظفون والرواتب: كل موظف يقرأ ملفه فقط
     match /staff/{staffId} {
-      allow read: if isSignedIn();
+      allow read: if request.auth != null && (request.auth.uid == staffId || isManager());
       allow create, delete: if isManager();
       allow update: if isManager()
-        || (isSignedIn() && request.auth.uid == staffId
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['onShift', 'shiftStartedAt']));
+        || (isStaff() && request.auth.uid == staffId
+            && changesOnly(['onShift', 'shiftStartedAt']));
     }
 
-    // Dining tables & reservations
+    // الطاولات والحجوزات
     match /tables/{tableId} {
-      allow read: if isSignedIn();
-      allow write: if isManager() || hasRole('waiter');
-    }
-
-    // Grill menu dishes (Manager manages catalog; Kitchen can toggle availability)
-    match /menu_dishes/{dishId} {
-      allow read: if isSignedIn();
+      allow read: if canReadBranch();
       allow create, delete: if isManager();
-      allow update: if isManager() || hasRole('kitchen');
-    }
-
-    // Grill orders & Kitchen Display (KDS)
-    match /orders/{orderId} {
-      allow read: if isSignedIn();
-      allow create: if isManager() || hasRole('waiter');
-      allow update: if isManager() || hasRole('waiter') || hasRole('kitchen');
-      allow delete: if isManager();
-    }
-
-    // Raw materials & stock alerts
-    match /raw_materials/{materialId} {
-      allow read: if isSignedIn();
-      allow create, delete: if isManager() || hasRole('procurement');
-      allow update: if isManager() || hasRole('procurement') || hasRole('kitchen');
-    }
-
-    // Purchase orders — Manager approval enforced
-    match /purchase_orders/{poId} {
-      allow read: if isManager() || hasRole('procurement') || hasRole('kitchen');
-      allow create: if isManager() || hasRole('procurement');
       allow update: if isManager()
-        || (hasRole('procurement') && resource.data.status == 'approved' && request.resource.data.status == 'received');
+        || (hasRole('waiter') && editsInMyBranch([
+              'status', 'guestCount', 'activeOrderId', 'occupiedSince',
+              'reservationName', 'reservationPhone', 'reservationTime']))
+        // إلغاء المطبخ لطلب يُخلي طاولته
+        || (hasRole('kitchen')
+            && editsInMyBranch(['status', 'guestCount', 'activeOrderId', 'occupiedSince'])
+            && request.resource.data.status == 'available'
+            && request.resource.data.activeOrderId == null);
+    }
+
+    // المنيو: المدير يديره، والمطبخ يغيّر توفّر الصنف فقط
+    match /menu_dishes/{dishId} {
+      allow read: if canReadBranch();
+      allow create, delete: if isManager();
+      allow update: if isManager()
+        || (hasRole('kitchen') && editsInMyBranch(['available']));
+    }
+
+    // الطلبات وشاشة المطبخ
+    match /orders/{orderId} {
+      allow read: if canReadBranch();
+      allow create: if isManager() || (hasRole('waiter') && createsInMyBranch());
+      allow update: if isManager()
+        || ((hasRole('waiter') || hasRole('kitchen'))
+            && editsInMyBranch(['status', 'kitchenNotes', 'updatedAt']));
       allow delete: if isManager();
     }
 
-    // Attendance & shift records
-    match /attendance/{recordId} {
-      allow read: if isSignedIn();
-      allow create, update: if isSignedIn();
+    // المواد الخام
+    match /raw_materials/{materialId} {
+      allow read: if canReadBranch();
+      allow create: if isManager() || (hasRole('procurement') && createsInMyBranch());
+      allow update: if isManager()
+        || (hasRole('procurement') && editsInMyBranch([
+              'name', 'category', 'unit', 'currentQty', 'minThreshold',
+              'unitCostLyd', 'defaultSupplier', 'updatedAt']))
+        || (hasRole('kitchen') && editsInMyBranch(['currentQty', 'updatedAt']));
       allow delete: if isManager();
+    }
+
+    // طلبات الشراء: الاعتماد والرفض للمدير فقط
+    match /purchase_orders/{poId} {
+      allow read: if isManager()
+        || ((hasRole('procurement') || hasRole('kitchen')) && resource.data.branch == me().branch);
+      allow create: if isManager()
+        || (hasRole('procurement') && createsInMyBranch()
+            && request.resource.data.status == 'pendingApproval');
+      allow update: if isManager()
+        || (hasRole('procurement') && editsInMyBranch(['status', 'receivedAt'])
+            && resource.data.status == 'approved'
+            && request.resource.data.status == 'received');
+      allow delete: if isManager();
+    }
+
+    // الحضور: كل موظف يسجّل حضوره وانصرافه بنفسه
+    match /attendance/{recordId} {
+      allow read: if isManager() || (isStaff() && resource.data.staffId == request.auth.uid);
+      allow create: if isManager()
+        || (isStaff() && request.resource.data.staffId == request.auth.uid && createsInMyBranch());
+      allow update: if isManager()
+        || (isStaff() && resource.data.staffId == request.auth.uid
+            && resource.data.clockOut == null && changesOnly(['clockOut']));
+      allow delete: if isManager();
+    }
+
+    // عدّادات أرقام الطلبات: تزيد ولا تنقص
+    match /meta/counters {
+      allow read: if isStaff();
+      allow create: if isManager();
+      allow update: if isManager()
+        || (isStaff() && changesOnly(['orderCounter', 'poCounter'])
+            && request.resource.data.orderCounter >= resource.data.orderCounter
+            && request.resource.data.poCounter >= resource.data.poCounter);
     }
   }
 }

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../core/theme/app_theme.dart';
+import '../models/branch.dart';
 import '../models/staff_member.dart';
 import '../state/brisket_provider.dart';
 import '../widgets/brisket_brand_mark.dart';
@@ -206,7 +207,9 @@ class _HomeShellState extends State<HomeShell> {
                     ),
                   ),
                   Text(
-                    '${staff.name} · ${staff.role.labelAr}',
+                    '${staff.name} · ${provider.activeBranch.labelAr}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
                       fontSize: 11.5,
                       color: BrisketColors.stoneText,
@@ -307,7 +310,7 @@ class _HomeShellState extends State<HomeShell> {
                     ],
                   ),
                 ),
-              if (provider.isManager)
+              if (provider.isManager && !provider.isCloudMode)
                 const PopupMenuItem(
                   value: 'reset',
                   child: Row(
@@ -333,7 +336,19 @@ class _HomeShellState extends State<HomeShell> {
           ),
         ],
       ),
-      body: activeTab.screen,
+      body: Column(
+        children: [
+          if (provider.cloudNotice != CloudNotice.none) const _CloudBanner(),
+          if (provider.isManager) const _BranchSwitcher(),
+          Expanded(
+            // مفتاح الفرع يصفّر عوامل التصفية وأي حالة محلية عند تبديل الفرع
+            child: KeyedSubtree(
+              key: ValueKey(provider.activeBranch),
+              child: activeTab.screen,
+            ),
+          ),
+        ],
+      ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: safeIndex,
         onDestinationSelected: (i) => setState(() => _index = i),
@@ -351,6 +366,92 @@ class _HomeShellState extends State<HomeShell> {
               ),
             )
             .toList(),
+      ),
+    );
+  }
+}
+
+/// تبديل المدير بين الفروع، مع عدد طلبات الشراء المنتظرة في كل فرع.
+class _BranchSwitcher extends StatelessWidget {
+  const _BranchSwitcher();
+
+  @override
+  Widget build(BuildContext context) {
+    final provider = context.watch<BrisketProvider>();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 2),
+      child: SizedBox(
+        width: double.infinity,
+        child: SegmentedButton<Branch>(
+          showSelectedIcon: false,
+          segments: Branch.values.map((branch) {
+            final pending = provider.pendingApprovalCountFor(branch);
+            return ButtonSegment(
+              value: branch,
+              label: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(branch.labelAr),
+                  if (pending > 0) ...[
+                    const SizedBox(width: 8),
+                    Badge(
+                      label: Text('$pending'),
+                      backgroundColor: BrisketColors.danger,
+                    ),
+                  ],
+                ],
+              ),
+            );
+          }).toList(),
+          selected: {provider.activeBranch},
+          onSelectionChanged: (value) =>
+              provider.setActiveBranch(value.first),
+        ),
+      ),
+    );
+  }
+}
+
+class _CloudBanner extends StatelessWidget {
+  const _CloudBanner();
+
+  @override
+  Widget build(BuildContext context) {
+    final provider = context.watch<BrisketProvider>();
+    final (text, action, onPressed) = switch (provider.cloudNotice) {
+      CloudNotice.none => ('', null, null),
+      CloudNotice.pending => (
+          'لا يوجد اتصال. سيُحفظ آخر تعديل عند عودة الإنترنت، فلا تغلق التطبيق.',
+          null,
+          null,
+        ),
+      CloudNotice.rejected => (
+          'رفض الخادم آخر تعديل ولم يُحفظ. راجع البيانات المعروضة.',
+          'حسناً',
+          provider.dismissCloudNotice,
+        ),
+      CloudNotice.disconnected => (
+          'توقف التحديث الفوري. قد لا تكون البيانات المعروضة محدّثة.',
+          'إعادة الاتصال',
+          provider.reconnect,
+        ),
+    };
+    return Container(
+      width: double.infinity,
+      color: BrisketColors.charcoalElevated,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      child: Row(
+        children: [
+          const Icon(
+            Icons.cloud_off_rounded,
+            color: BrisketColors.warning,
+            size: 20,
+          ),
+          const SizedBox(width: 10),
+          Expanded(child: Text(text, style: const TextStyle(fontSize: 12.5))),
+          if (action != null)
+            TextButton(onPressed: onPressed, child: Text(action)),
+        ],
       ),
     );
   }

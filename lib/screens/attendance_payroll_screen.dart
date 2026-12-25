@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../core/theme/app_theme.dart';
 import '../core/utils/formatters.dart';
+import '../models/branch.dart';
 import '../models/staff_member.dart';
 import '../services/pdf_report_service.dart';
 import '../state/brisket_provider.dart';
@@ -27,6 +28,7 @@ class _AttendancePayrollScreenState extends State<AttendancePayrollScreen> {
     final dedCtrl = TextEditingController(text: '${member.deductionsLyd}');
     final advCtrl = TextEditingController(text: '${member.advancesLyd}');
     ShiftType shift = member.shiftType;
+    Branch branch = member.branch;
     bool paid = member.payrollPaidThisMonth;
     String? error;
 
@@ -72,6 +74,23 @@ class _AttendancePayrollScreenState extends State<AttendancePayrollScreen> {
                             color: BrisketColors.danger, fontSize: 12.5)),
                     const SizedBox(height: 8),
                   ],
+                  DropdownButtonFormField<Branch>(
+                    initialValue: branch,
+                    decoration: const InputDecoration(labelText: 'الفرع'),
+                    dropdownColor: BrisketColors.charcoalElevated,
+                    items: Branch.values
+                        .map(
+                          (b) => DropdownMenuItem(
+                            value: b,
+                            child: Text(b.labelAr),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: (v) {
+                      if (v != null) setSheetState(() => branch = v);
+                    },
+                  ),
+                  const SizedBox(height: 10),
                   DropdownButtonFormField<ShiftType>(
                     initialValue: shift,
                     decoration: const InputDecoration(labelText: 'الوردية'),
@@ -208,6 +227,7 @@ class _AttendancePayrollScreenState extends State<AttendancePayrollScreen> {
                             advancesLyd: adv,
                             shiftType: shift,
                             payrollPaidThisMonth: paid,
+                            branch: branch,
                           );
                       if (!ctx.mounted) return;
                       if (err != null) {
@@ -237,10 +257,11 @@ class _AttendancePayrollScreenState extends State<AttendancePayrollScreen> {
     final emailCtrl = TextEditingController();
     final phoneCtrl = TextEditingController();
     final pinCtrl = TextEditingController();
-    final passCtrl = TextEditingController(text: '123456');
+    final passCtrl = TextEditingController();
     final salaryCtrl = TextEditingController(text: '1600');
     StaffRole role = StaffRole.waiter;
     ShiftType shift = ShiftType.evening;
+    Branch branch = context.read<BrisketProvider>().activeBranch;
     String? error;
 
     await showModalBottomSheet<void>(
@@ -274,6 +295,23 @@ class _AttendancePayrollScreenState extends State<AttendancePayrollScreen> {
                           color: BrisketColors.danger, fontSize: 12.5)),
                   const SizedBox(height: 8),
                 ],
+                DropdownButtonFormField<Branch>(
+                  initialValue: branch,
+                  decoration: const InputDecoration(labelText: 'الفرع'),
+                  dropdownColor: BrisketColors.charcoalElevated,
+                  items: Branch.values
+                      .map(
+                        (b) => DropdownMenuItem(
+                          value: b,
+                          child: Text(b.labelAr),
+                        ),
+                      )
+                      .toList(),
+                  onChanged: (v) {
+                    if (v != null) setSheetState(() => branch = v);
+                  },
+                ),
+                const SizedBox(height: 10),
                 TextField(
                   controller: nameCtrl,
                   decoration: const InputDecoration(labelText: 'الاسم الكامل'),
@@ -362,6 +400,15 @@ class _AttendancePayrollScreenState extends State<AttendancePayrollScreen> {
                     hintText: 'staff@brisket.ly',
                   ),
                 ),
+                if (context.read<BrisketProvider>().isCloudMode) ...[
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: passCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'كلمة مرور الدخول (6 أحرف على الأقل)',
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 12),
                 ElevatedButton(
                   onPressed: () async {
@@ -378,6 +425,7 @@ class _AttendancePayrollScreenState extends State<AttendancePayrollScreen> {
                           baseSalaryLyd:
                               double.tryParse(salaryCtrl.text) ?? 0,
                           password: passCtrl.text,
+                          branch: branch,
                         );
                     if (!ctx.mounted) return;
                     if (err != null) {
@@ -408,7 +456,7 @@ class _AttendancePayrollScreenState extends State<AttendancePayrollScreen> {
     final visibleStaff = p.isManager ? p.staff : [me];
     final visibleAttendance = p.isManager
         ? p.attendance
-        : p.attendance.where((a) => a.staffId == me.id).toList();
+        : p.allAttendance.where((a) => a.staffId == me.id).toList();
 
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -537,6 +585,7 @@ class _AttendancePayrollScreenState extends State<AttendancePayrollScreen> {
                           final bytes =
                               await PdfReportService.buildPayrollReportPdf(
                             visibleStaff,
+                            branchLabel: p.activeBranch.labelAr,
                           );
                           await PdfReportService.sharePdf(
                             bytes,

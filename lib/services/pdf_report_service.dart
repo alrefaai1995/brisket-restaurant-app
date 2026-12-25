@@ -4,6 +4,7 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 
 import '../core/utils/formatters.dart';
+import '../models/branch.dart';
 import '../models/grill_order.dart';
 import '../models/purchase_order.dart';
 import '../models/raw_material.dart';
@@ -56,7 +57,7 @@ class PdfReportService {
               ),
               pw.Center(
                 child: pw.Text(
-                  'مطعم ومشواة بريسكت',
+                  'مطعم ومشواة بريسكت — ${order.branch.labelAr}',
                   style: const pw.TextStyle(fontSize: 10),
                 ),
               ),
@@ -141,8 +142,9 @@ class PdfReportService {
 
   /// تصدير تقرير كشف الرواتب الشهري PDF بالعربية (A4).
   static Future<Uint8List> buildPayrollReportPdf(
-    List<StaffMember> staff,
-  ) async {
+    List<StaffMember> staff, {
+    required String branchLabel,
+  }) async {
     final theme = await _arabicTheme();
     final doc = pw.Document(theme: theme);
     final now = DateTime.now();
@@ -163,7 +165,7 @@ class PdfReportService {
               crossAxisAlignment: pw.CrossAxisAlignment.stretch,
               children: [
                 _reportHeader(
-                  title: 'كشف الرواتب الشهري — مطعم Brisket',
+                  title: 'كشف الرواتب الشهري — Brisket $branchLabel',
                   subtitle: 'تاريخ الإصدار: ${formatDateYmd(now)}',
                 ),
                 pw.SizedBox(height: 14),
@@ -240,6 +242,7 @@ class PdfReportService {
   static Future<Uint8List> buildPurchasingReportPdf({
     required List<PurchaseOrder> purchaseOrders,
     required List<RawMaterial> lowStockMaterials,
+    required String branchLabel,
   }) async {
     final theme = await _arabicTheme();
     final doc = pw.Document(theme: theme);
@@ -262,7 +265,7 @@ class PdfReportService {
               crossAxisAlignment: pw.CrossAxisAlignment.stretch,
               children: [
                 _reportHeader(
-                  title: 'تقرير المشتريات والمخزون — مطعم Brisket',
+                  title: 'تقرير المشتريات والمخزون — Brisket $branchLabel',
                   subtitle: 'تاريخ التقرير: ${formatDateYmd(now)}',
                 ),
                 pw.SizedBox(height: 14),

@@ -1,4 +1,8 @@
+import 'dart:convert';
+
 import 'package:brisket_app/main.dart';
+import 'package:brisket_app/models/branch.dart';
+import 'package:brisket_app/models/grill_order.dart';
 import 'package:brisket_app/models/purchase_order.dart';
 import 'package:brisket_app/models/staff_member.dart';
 import 'package:brisket_app/services/local_repository.dart';
@@ -104,10 +108,14 @@ void main() {
       is80mm: true,
     );
     final payrollBytes =
-        await PdfReportService.buildPayrollReportPdf(provider.staff);
+        await PdfReportService.buildPayrollReportPdf(
+      provider.staff,
+      branchLabel: provider.activeBranch.labelAr,
+    );
     final purchasingBytes = await PdfReportService.buildPurchasingReportPdf(
       purchaseOrders: provider.purchaseOrders,
       lowStockMaterials: provider.lowStockMaterials,
+      branchLabel: provider.activeBranch.labelAr,
     );
 
     // التحقق من صحة ترويسة ملفات PDF (%PDF)
@@ -117,6 +125,189 @@ void main() {
 
     await provider.deleteMenuDish(added.id);
     expect(provider.menuDishes.length, countBefore);
+  });
+
+  test('مبيعات اليوم لا تشمل طلبات الأيام السابقة ولا الملغاة', () async {
+    final provider = BrisketProvider(repository: LocalBrisketRepository());
+    await provider.initialize();
+    final now = DateTime.now();
+    GrillOrder order(DateTime at, double price, GrillOrderStatus status) =>
+        GrillOrder(
+          id: '$at$price',
+          orderNumber: '#1',
+          tableId: 't-1',
+          tableCode: 'T1',
+          waiterName: '',
+          items: [
+            OrderLineItem(
+              dishId: 'd',
+              dishName: 'd',
+              unitPriceLyd: price,
+              quantity: 1,
+            ),
+          ],
+          status: status,
+          kitchenNotes: '',
+          createdAt: at,
+          updatedAt: at,
+        );
+    final midnight = DateTime(now.year, now.month, now.day);
+    provider.allOrders = [
+      order(now, 10, GrillOrderStatus.pending),
+      order(midnight, 5, GrillOrderStatus.served),
+      order(now, 100, GrillOrderStatus.cancelled),
+      order(
+        midnight.subtract(const Duration(minutes: 1)),
+        1000,
+        GrillOrderStatus.served,
+      ),
+    ];
+    expect(provider.todaySalesLyd, 15);
+  });
+
+  test('كل موظف يرى طاولات ومخزون وطلبات فرعه فقط', () async {
+    final provider = BrisketProvider(repository: LocalBrisketRepository());
+    await provider.initialize();
+
+    await provider.loginWithPin('6666');
+    expect(provider.activeBranch, Branch.rahba);
+    provider.setActiveBranch(Branch.hawari); // ليس مديراً: لا أثر
+    expect(provider.activeBranch, Branch.rahba);
+    expect(provider.orders, isEmpty);
+
+    final dish = provider.menuDishes.first;
+    await provider.createGrillOrder(
+      tableId: provider.tables.first.id,
+      items: [
+        OrderLineItem(
+          dishId: dish.id,
+          dishName: dish.name,
+          unitPriceLyd: dish.priceLyd,
+          quantity: 1,
+        ),
+      ],
+      kitchenNotes: '',
+      guestCount: 2,
+    );
+    expect(provider.orders.single.branch, Branch.rahba);
+    expect(provider.occupiedTablesCount, 1);
+
+    await provider.loginWithPin('3333');
+    expect(provider.activeBranch, Branch.hawari);
+    expect(provider.orders.every((o) => o.branch == Branch.hawari), isTrue);
+    expect(provider.occupiedTablesCount, 2);
+  });
+
+  test('المدير يبدّل الفرع، واستلام المشتريات يزيد مخزون الفرع نفسه فقط',
+      () async {
+    final provider = BrisketProvider(repository: LocalBrisketRepository());
+    await provider.initialize();
+    await provider.loginWithPin('1111');
+    double qty(String id) =>
+        provider.allMaterials.firstWhere((m) => m.id == id).currentQty;
+
+    provider.setActiveBranch(Branch.rahba);
+    final hawariBefore = qty('rm-1');
+    final rahbaBefore = qty('rm-1-rahba');
+    await provider.createPurchaseOrder(
+      materialId: 'rm-1-rahba',
+      quantity: 10,
+      unitCostLyd: 55,
+      supplierName: 'ملحمة البركة',
+      notes: '',
+    );
+    expect(provider.purchaseOrders.single.branch, Branch.rahba);
+    await provider
+        .receivePurchaseOrderIntoStock(provider.purchaseOrders.single.id);
+    expect(qty('rm-1-rahba'), rahbaBefore + 10);
+    expect(qty('rm-1'), hawariBefore);
+  });
+
+  test('سعر الطبق وتوفّره مستقلان في كل فرع', () async {
+    final provider = BrisketProvider(repository: LocalBrisketRepository());
+    await provider.initialize();
+    await provider.loginWithPin('1111');
+    provider.setActiveBranch(Branch.rahba);
+    final dish = provider.menuDishes.firstWhere((d) => d.id == 'd-1-rahba');
+    await provider.saveMenuDish(
+      existingId: dish.id,
+      name: dish.name,
+      category: dish.category,
+      priceLyd: 70,
+      prepMinutes: dish.prepMinutes,
+    );
+    await provider.toggleDishAvailability(dish.id);
+    await provider.saveMenuDish(
+      name: 'طبق خاص بالرحبة',
+      category: 'مشويات فحم',
+      priceLyd: 50,
+      prepMinutes: 10,
+    );
+
+    final reopened = BrisketProvider(repository: LocalBrisketRepository());
+    await reopened.initialize();
+    await reopened.loginWithPin('1111');
+    final hawari = reopened.menuDishes.firstWhere((d) => d.id == 'd-1');
+    expect(hawari.priceLyd, 62);
+    expect(hawari.available, isTrue);
+    expect(reopened.menuDishes.length, 9);
+    reopened.setActiveBranch(Branch.rahba);
+    final rahba = reopened.menuDishes.firstWhere((d) => d.id == 'd-1-rahba');
+    expect(rahba.priceLyd, 70);
+    expect(rahba.available, isFalse);
+    expect(reopened.menuDishes.length, 10);
+  });
+
+  test('نقل موظف بين الفروع يُحفظ بعد إعادة التشغيل', () async {
+    final provider = BrisketProvider(repository: LocalBrisketRepository());
+    await provider.initialize();
+    await provider.loginWithPin('1111');
+    final s = provider.staff.firstWhere((s) => s.pin == '5555');
+    await provider.updateStaffPayroll(
+      staffId: s.id,
+      baseSalaryLyd: s.baseSalaryLyd,
+      overtimeHourlyRateLyd: s.overtimeHourlyRateLyd,
+      overtimeHours: s.overtimeHours,
+      deductionsLyd: s.deductionsLyd,
+      advancesLyd: s.advancesLyd,
+      shiftType: s.shiftType,
+      branch: Branch.rahba,
+    );
+    expect(provider.staff.any((x) => x.id == s.id), isFalse);
+
+    final reopened = BrisketProvider(repository: LocalBrisketRepository());
+    await reopened.initialize();
+    await reopened.loginWithPin('5555');
+    expect(reopened.activeBranch, Branch.rahba);
+  });
+
+  test('البيانات القديمة بلا فروع تُنسب للهواري وتُجهّز الرحبة برصيد صفر',
+      () async {
+    final first = BrisketProvider(repository: LocalBrisketRepository());
+    await first.initialize();
+    final prefs = await SharedPreferences.getInstance();
+    const key = 'brisket_mobile_state_v1';
+    final old = jsonDecode(prefs.getString(key)!) as Map<String, dynamic>;
+    for (final list in old.values.whereType<List<dynamic>>()) {
+      list.removeWhere((e) => (e as Map)['branch'] == 'rahba');
+      for (final e in list) {
+        (e as Map).remove('branch');
+      }
+    }
+    await prefs.setString(key, jsonEncode(old));
+
+    final provider = BrisketProvider(repository: LocalBrisketRepository());
+    await provider.initialize();
+    await provider.loginWithPin('1111');
+    expect(provider.tables.length, 8);
+    expect(provider.orders.length, 3);
+    expect(provider.staff.length, 5);
+    provider.setActiveBranch(Branch.rahba);
+    expect(provider.tables.length, 8);
+    expect(provider.occupiedTablesCount, 0);
+    expect(provider.menuDishes.length, 9);
+    expect(provider.materials.length, 7);
+    expect(provider.materials.every((m) => m.currentQty == 0), isTrue);
   });
 
   testWidgets('تشغيل واجهة Brisket بالعربية والدخول كمدير وفتح شاشة القائمة',
@@ -137,5 +328,13 @@ void main() {
     expect(find.text('المشتريات'), findsOneWidget);
     expect(find.text('الرواتب'), findsOneWidget);
     expect(find.text('تقرير الرواتب PDF'), findsOneWidget);
+
+    // تبديل الفرع من شريط المدير يعرض بيانات الفرع الآخر
+    expect(find.text('2 / 8'), findsOneWidget);
+    await tester.tap(find.text('فرع الرحبة'));
+    await tester.pumpAndSettle();
+    expect(find.text('0 / 8'), findsOneWidget);
+    expect(find.text('2 / 8'), findsNothing);
+    expect(tester.takeException(), isNull);
   });
 }

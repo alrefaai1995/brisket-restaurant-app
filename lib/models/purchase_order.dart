@@ -1,3 +1,5 @@
+import 'branch.dart';
+
 enum PurchaseOrderStatus { pendingApproval, approved, received, rejected }
 
 extension PurchaseOrderStatusX on PurchaseOrderStatus {
@@ -18,6 +20,7 @@ extension PurchaseOrderStatusX on PurchaseOrderStatus {
 class PurchaseOrder {
   const PurchaseOrder({
     required this.id,
+    this.branch = Branch.hawari,
     required this.poNumber,
     required this.materialId,
     required this.materialName,
@@ -35,6 +38,7 @@ class PurchaseOrder {
   });
 
   final String id;
+  final Branch branch;
   final String poNumber;
   final String materialId;
   final String materialName;
@@ -60,6 +64,7 @@ class PurchaseOrder {
   }) {
     return PurchaseOrder(
       id: id,
+      branch: branch,
       poNumber: poNumber,
       materialId: materialId,
       materialName: materialName,
@@ -79,6 +84,7 @@ class PurchaseOrder {
 
   Map<String, dynamic> toMap() => {
         'id': id,
+        'branch': branch.name,
         'poNumber': poNumber,
         'materialId': materialId,
         'materialName': materialName,
@@ -97,6 +103,7 @@ class PurchaseOrder {
 
   factory PurchaseOrder.fromMap(Map<String, dynamic> map) => PurchaseOrder(
         id: map['id'] as String? ?? '',
+        branch: BranchX.fromCode(map['branch'] as String?),
         poNumber: map['poNumber'] as String? ?? 'PO-000',
         materialId: map['materialId'] as String? ?? '',
         materialName: map['materialName'] as String? ?? '',

@@ -1,3 +1,5 @@
+import 'branch.dart';
+
 enum TableStatus { available, occupied, reserved, cleaning }
 
 extension TableStatusX on TableStatus {
@@ -32,6 +34,7 @@ extension TableZoneX on TableZone {
 class RestaurantTable {
   const RestaurantTable({
     required this.id,
+    this.branch = Branch.hawari,
     required this.code,
     required this.seats,
     required this.zone,
@@ -45,6 +48,7 @@ class RestaurantTable {
   });
 
   final String id;
+  final Branch branch;
   final String code;
   final int seats;
   final TableZone zone;
@@ -74,6 +78,7 @@ class RestaurantTable {
   }) {
     return RestaurantTable(
       id: id ?? this.id,
+      branch: branch,
       code: code ?? this.code,
       seats: seats ?? this.seats,
       zone: zone ?? this.zone,
@@ -94,6 +99,7 @@ class RestaurantTable {
 
   Map<String, dynamic> toMap() => {
         'id': id,
+        'branch': branch.name,
         'code': code,
         'seats': seats,
         'zone': zone.name,
@@ -108,6 +114,7 @@ class RestaurantTable {
 
   factory RestaurantTable.fromMap(Map<String, dynamic> map) => RestaurantTable(
         id: map['id'] as String? ?? '',
+        branch: BranchX.fromCode(map['branch'] as String?),
         code: map['code'] as String? ?? '',
         seats: (map['seats'] as num?)?.toInt() ?? 4,
         zone: TableZoneX.fromCode(map['zone'] as String?),

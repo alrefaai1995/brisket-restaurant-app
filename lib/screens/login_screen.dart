@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../core/theme/app_theme.dart';
+import '../models/branch.dart';
 import '../models/staff_member.dart';
 import '../state/brisket_provider.dart';
 import '../widgets/brisket_brand_mark.dart';
@@ -49,9 +50,10 @@ class _LoginScreenState extends State<LoginScreen> {
 
   Future<void> _submitEmailLogin() async {
     setState(() => _error = null);
-    final err = await context
-        .read<BrisketProvider>()
-        .loginWithEmailPassword(_emailCtrl.text, _passCtrl.text);
+    final err = await context.read<BrisketProvider>().loginWithEmailPassword(
+      _emailCtrl.text,
+      _passCtrl.text,
+    );
     if (!mounted) return;
     if (err != null) {
       setState(() => _error = err);
@@ -61,6 +63,9 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<BrisketProvider>();
+    // رموز PIN للوضع التجريبي فقط؛ السحابة تتطلب حساب Firebase
+    final cloud = provider.isCloudMode;
+    final useEmail = cloud || _useEmailTab;
 
     return Scaffold(
       body: SafeArea(
@@ -99,7 +104,9 @@ class _LoginScreenState extends State<LoginScreen> {
                         ),
                       ),
                       StatusBadge(
-                        label: provider.isCloudMode ? 'Firebase حي' : 'وضع تجريبي',
+                        label: provider.isCloudMode
+                            ? 'Firebase حي'
+                            : 'وضع تجريبي',
                         color: provider.isCloudMode
                             ? BrisketColors.success
                             : BrisketColors.emberLight,
@@ -112,40 +119,41 @@ class _LoginScreenState extends State<LoginScreen> {
                   const SizedBox(height: 22),
 
                   // اختيار طريقة الدخول
-                  Container(
-                    padding: const EdgeInsets.all(4),
-                    decoration: BoxDecoration(
-                      color: BrisketColors.charcoalSurface,
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: BrisketColors.charcoalBorder),
-                    ),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: _TabPill(
-                            label: 'دخول سريع (PIN)',
-                            icon: Icons.dialpad_rounded,
-                            selected: !_useEmailTab,
-                            onTap: () => setState(() {
-                              _useEmailTab = false;
-                              _error = null;
-                            }),
+                  if (!cloud)
+                    Container(
+                      padding: const EdgeInsets.all(4),
+                      decoration: BoxDecoration(
+                        color: BrisketColors.charcoalSurface,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: BrisketColors.charcoalBorder),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: _TabPill(
+                              label: 'دخول سريع (PIN)',
+                              icon: Icons.dialpad_rounded,
+                              selected: !_useEmailTab,
+                              onTap: () => setState(() {
+                                _useEmailTab = false;
+                                _error = null;
+                              }),
+                            ),
                           ),
-                        ),
-                        Expanded(
-                          child: _TabPill(
-                            label: 'بريد Firebase',
-                            icon: Icons.email_outlined,
-                            selected: _useEmailTab,
-                            onTap: () => setState(() {
-                              _useEmailTab = true;
-                              _error = null;
-                            }),
+                          Expanded(
+                            child: _TabPill(
+                              label: 'بريد Firebase',
+                              icon: Icons.email_outlined,
+                              selected: _useEmailTab,
+                              onTap: () => setState(() {
+                                _useEmailTab = true;
+                                _error = null;
+                              }),
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
-                  ),
 
                   const SizedBox(height: 16),
 
@@ -161,8 +169,11 @@ class _LoginScreenState extends State<LoginScreen> {
                       ),
                       child: Row(
                         children: [
-                          const Icon(Icons.error_outline,
-                              color: BrisketColors.danger, size: 18),
+                          const Icon(
+                            Icons.error_outline,
+                            color: BrisketColors.danger,
+                            size: 18,
+                          ),
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
@@ -183,7 +194,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   Card(
                     child: Padding(
                       padding: const EdgeInsets.all(18),
-                      child: _useEmailTab
+                      child: useEmail
                           ? Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
@@ -238,10 +249,12 @@ class _LoginScreenState extends State<LoginScreen> {
                                   children: List.generate(4, (i) {
                                     final filled = _pin.length > i;
                                     return AnimatedContainer(
-                                      duration:
-                                          const Duration(milliseconds: 140),
+                                      duration: const Duration(
+                                        milliseconds: 140,
+                                      ),
                                       margin: const EdgeInsets.symmetric(
-                                          horizontal: 8),
+                                        horizontal: 8,
+                                      ),
                                       width: 15,
                                       height: 15,
                                       decoration: BoxDecoration(
@@ -280,7 +293,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                         '6',
                                         '7',
                                         '8',
-                                        '9'
+                                        '9',
                                       ])
                                         _PinButton(
                                           label: d,
@@ -305,7 +318,9 @@ class _LoginScreenState extends State<LoginScreen> {
                                           if (_pin.isNotEmpty) {
                                             setState(() {
                                               _pin = _pin.substring(
-                                                  0, _pin.length - 1);
+                                                0,
+                                                _pin.length - 1,
+                                              );
                                             });
                                           }
                                         },
@@ -318,80 +333,84 @@ class _LoginScreenState extends State<LoginScreen> {
                     ),
                   ),
 
-                  const SizedBox(height: 18),
-                  const Text(
-                    'حسابات تجريبية سريعة حسب الدور الوظيفي (اضغط للدخول)',
-                    style: TextStyle(
-                      color: BrisketColors.stoneText,
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w700,
+                  if (!cloud) ...[
+                    const SizedBox(height: 18),
+                    const Text(
+                      'حسابات تجريبية سريعة حسب الدور الوظيفي (اضغط للدخول)',
+                      style: TextStyle(
+                        color: BrisketColors.stoneText,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 10),
-                  ...provider.staff.take(4).map(
-                        (s) => Padding(
-                          padding: const EdgeInsets.only(bottom: 8),
-                          child: InkWell(
-                            borderRadius: BorderRadius.circular(14),
-                            onTap: () => provider.loginQuick(s.id),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 11,
-                              ),
-                              decoration: BoxDecoration(
-                                color: BrisketColors.charcoalSurface,
-                                borderRadius: BorderRadius.circular(14),
-                                border: Border.all(
-                                  color: BrisketColors.charcoalBorder,
+                    const SizedBox(height: 10),
+                    ...provider.allStaff
+                        .take(4)
+                        .map(
+                          (s) => Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(14),
+                              onTap: () => provider.loginQuick(s.id),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 11,
                                 ),
-                              ),
-                              child: Row(
-                                children: [
-                                  CircleAvatar(
-                                    radius: 18,
-                                    backgroundColor: BrisketColors.emberSoft,
-                                    child: Text(
-                                      s.name.characters.first,
-                                      style: const TextStyle(
-                                        color: BrisketColors.emberLight,
-                                        fontWeight: FontWeight.w800,
+                                decoration: BoxDecoration(
+                                  color: BrisketColors.charcoalSurface,
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(
+                                    color: BrisketColors.charcoalBorder,
+                                  ),
+                                ),
+                                child: Row(
+                                  children: [
+                                    CircleAvatar(
+                                      radius: 18,
+                                      backgroundColor: BrisketColors.emberSoft,
+                                      child: Text(
+                                        s.name.characters.first,
+                                        style: const TextStyle(
+                                          color: BrisketColors.emberLight,
+                                          fontWeight: FontWeight.w800,
+                                        ),
                                       ),
                                     ),
-                                  ),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          s.name,
-                                          style: const TextStyle(
-                                            fontWeight: FontWeight.w700,
-                                            fontSize: 14,
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            s.name,
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.w700,
+                                              fontSize: 14,
+                                            ),
                                           ),
-                                        ),
-                                        Text(
-                                          s.role.labelAr,
-                                          style: const TextStyle(
-                                            color: BrisketColors.stoneText,
-                                            fontSize: 12,
+                                          Text(
+                                            '${s.role.labelAr} · ${s.branch.labelAr}',
+                                            style: const TextStyle(
+                                              color: BrisketColors.stoneText,
+                                              fontSize: 12,
+                                            ),
                                           ),
-                                        ),
-                                      ],
+                                        ],
+                                      ),
                                     ),
-                                  ),
-                                  StatusBadge(
-                                    label: 'PIN: ${s.pin}',
-                                    color: BrisketColors.emberLight,
-                                  ),
-                                ],
+                                    StatusBadge(
+                                      label: 'PIN: ${s.pin}',
+                                      color: BrisketColors.emberLight,
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
                           ),
                         ),
-                      ),
+                  ],
                 ],
               ),
             ),

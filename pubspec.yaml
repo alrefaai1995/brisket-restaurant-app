@@ -47,6 +47,7 @@ dependencies:
   printing: ^6.0.0
 
 dev_dependencies:
+  fake_cloud_firestore: ^4.5.0
   flutter_test:
     sdk: flutter
 
