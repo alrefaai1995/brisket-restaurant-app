@@ -1,4 +1,5 @@
 import '../models/attendance_record.dart';
+import '../models/branch.dart';
 import '../models/grill_order.dart';
 import '../models/purchase_order.dart';
 import '../models/raw_material.dart';
@@ -100,6 +101,38 @@ class SeedData {
         deductionsLyd: 75,
         advancesLyd: 0,
       ),
+      const StaffMember(
+        id: 'st-waiter-rahba',
+        branch: Branch.rahba,
+        name: 'موظف صالة تجريبي — الرحبة',
+        email: 'waiter.rahba@brisket.ly',
+        phone: '',
+        role: StaffRole.waiter,
+        pin: '6666',
+        shiftType: ShiftType.evening,
+        onShift: false,
+        baseSalaryLyd: 1600,
+        overtimeHourlyRateLyd: 15,
+        overtimeHours: 0,
+        deductionsLyd: 0,
+        advancesLyd: 0,
+      ),
+      const StaffMember(
+        id: 'st-kitchen-rahba',
+        branch: Branch.rahba,
+        name: 'شيف تجريبي — الرحبة',
+        email: 'chef.rahba@brisket.ly',
+        phone: '',
+        role: StaffRole.kitchen,
+        pin: '7777',
+        shiftType: ShiftType.evening,
+        onShift: false,
+        baseSalaryLyd: 2400,
+        overtimeHourlyRateLyd: 20,
+        overtimeHours: 0,
+        deductionsLyd: 0,
+        advancesLyd: 0,
+      ),
     ];
   }
 
@@ -152,6 +185,32 @@ class SeedData {
         reservationTime: '21:00',
       ),
       const RestaurantTable(id: 't-8', code: 'VIP-2', seats: 6, zone: TableZone.vip, status: TableStatus.available),
+      ...emptyTablesFor(Branch.rahba),
+    ];
+  }
+
+  /// طاولات فارغة لفرع جديد بنفس توزيع الصالة الافتراضي.
+  static List<RestaurantTable> emptyTablesFor(Branch branch) {
+    const layout = [
+      ('T1', 4, TableZone.indoor),
+      ('T2', 4, TableZone.indoor),
+      ('T3', 6, TableZone.indoor),
+      ('T4', 6, TableZone.terrace),
+      ('T5', 4, TableZone.terrace),
+      ('T6', 2, TableZone.terrace),
+      ('VIP-1', 8, TableZone.vip),
+      ('VIP-2', 6, TableZone.vip),
+    ];
+    return [
+      for (final (index, (code, seats, zone)) in layout.indexed)
+        RestaurantTable(
+          id: 't-${index + 1}-${branch.name}',
+          branch: branch,
+          code: code,
+          seats: seats,
+          zone: zone,
+          status: TableStatus.available,
+        ),
     ];
   }
 
@@ -209,7 +268,7 @@ class SeedData {
 
   static List<RawMaterial> initialMaterials() {
     final now = DateTime.now();
-    return [
+    final hawari = [
       RawMaterial(
         id: 'rm-1',
         name: 'لحم صدر بقر (بريسكت طازج)',
@@ -286,6 +345,12 @@ class SeedData {
         unitCostLyd: 42,
         defaultSupplier: 'عطارة الشرق للتوابل',
         updatedAt: now.subtract(const Duration(days: 1)),
+      ),
+    ];
+    return [
+      ...hawari,
+      ...hawari.map(
+        (m) => m.forBranch(Branch.rahba, currentQty: m.minThreshold * 2),
       ),
     ];
   }

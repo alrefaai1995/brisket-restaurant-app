@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../core/theme/app_theme.dart';
+import '../models/branch.dart';
 import '../models/staff_member.dart';
 import '../state/brisket_provider.dart';
 import '../widgets/brisket_brand_mark.dart';
@@ -328,7 +329,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     ),
                   ),
                   const SizedBox(height: 10),
-                  ...provider.staff.take(4).map(
+                  ...provider.allStaff.take(4).map(
                         (s) => Padding(
                           padding: const EdgeInsets.only(bottom: 8),
                           child: InkWell(
@@ -373,7 +374,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                           ),
                                         ),
                                         Text(
-                                          s.role.labelAr,
+                                          '${s.role.labelAr} · ${s.branch.labelAr}',
                                           style: const TextStyle(
                                             color: BrisketColors.stoneText,
                                             fontSize: 12,

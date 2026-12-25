@@ -1,6 +1,9 @@
+import 'branch.dart';
+
 class RawMaterial {
   const RawMaterial({
     required this.id,
+    this.branch = Branch.hawari,
     required this.name,
     required this.category,
     required this.unit,
@@ -12,6 +15,7 @@ class RawMaterial {
   });
 
   final String id;
+  final Branch branch;
   final String name;
   final String category;
   final String unit;
@@ -44,6 +48,7 @@ class RawMaterial {
   }) {
     return RawMaterial(
       id: id,
+      branch: branch,
       name: name ?? this.name,
       category: category ?? this.category,
       unit: unit ?? this.unit,
@@ -55,8 +60,24 @@ class RawMaterial {
     );
   }
 
+  /// نسخة من المادة نفسها لفرع آخر برصيد مستقل.
+  RawMaterial forBranch(Branch target, {required double currentQty}) =>
+      RawMaterial(
+        id: '$id-${target.name}',
+        branch: target,
+        name: name,
+        category: category,
+        unit: unit,
+        currentQty: currentQty,
+        minThreshold: minThreshold,
+        unitCostLyd: unitCostLyd,
+        defaultSupplier: defaultSupplier,
+        updatedAt: updatedAt,
+      );
+
   Map<String, dynamic> toMap() => {
         'id': id,
+        'branch': branch.name,
         'name': name,
         'category': category,
         'unit': unit,
@@ -69,6 +90,7 @@ class RawMaterial {
 
   factory RawMaterial.fromMap(Map<String, dynamic> map) => RawMaterial(
         id: map['id'] as String? ?? '',
+        branch: BranchX.fromCode(map['branch'] as String?),
         name: map['name'] as String? ?? '',
         category: map['category'] as String? ?? 'لحوم',
         unit: map['unit'] as String? ?? 'كغ',

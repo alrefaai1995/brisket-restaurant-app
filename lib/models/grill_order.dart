@@ -1,3 +1,5 @@
+import 'branch.dart';
+
 enum GrillOrderStatus { pending, grilling, ready, served, cancelled }
 
 extension GrillOrderStatusX on GrillOrderStatus {
@@ -106,6 +108,7 @@ class OrderLineItem {
 class GrillOrder {
   const GrillOrder({
     required this.id,
+    this.branch = Branch.hawari,
     required this.orderNumber,
     required this.tableId,
     required this.tableCode,
@@ -118,6 +121,7 @@ class GrillOrder {
   });
 
   final String id;
+  final Branch branch;
   final String orderNumber;
   final String tableId;
   final String tableCode;
@@ -137,6 +141,7 @@ class GrillOrder {
   }) {
     return GrillOrder(
       id: id,
+      branch: branch,
       orderNumber: orderNumber,
       tableId: tableId,
       tableCode: tableCode,
@@ -151,6 +156,7 @@ class GrillOrder {
 
   Map<String, dynamic> toMap() => {
         'id': id,
+        'branch': branch.name,
         'orderNumber': orderNumber,
         'tableId': tableId,
         'tableCode': tableCode,
@@ -164,6 +170,7 @@ class GrillOrder {
 
   factory GrillOrder.fromMap(Map<String, dynamic> map) => GrillOrder(
         id: map['id'] as String? ?? '',
+        branch: BranchX.fromCode(map['branch'] as String?),
         orderNumber: map['orderNumber'] as String? ?? '#0000',
         tableId: map['tableId'] as String? ?? '',
         tableCode: map['tableCode'] as String? ?? '',

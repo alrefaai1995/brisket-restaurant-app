@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../core/theme/app_theme.dart';
 import '../core/utils/formatters.dart';
 import '../services/pdf_report_service.dart';
+import '../models/branch.dart';
 import '../state/brisket_provider.dart';
 import '../widgets/metric_card.dart';
 import '../widgets/status_badge.dart';
@@ -84,7 +85,10 @@ class ManagerOverviewScreen extends StatelessWidget {
             OutlinedButton.icon(
               onPressed: () async {
                 final bytes =
-                    await PdfReportService.buildPayrollReportPdf(p.staff);
+                    await PdfReportService.buildPayrollReportPdf(
+                  p.staff,
+                  branchLabel: p.activeBranch.labelAr,
+                );
                 await PdfReportService.sharePdf(
                   bytes,
                   filename: 'brisket_payroll_report.pdf',
@@ -102,6 +106,7 @@ class ManagerOverviewScreen extends StatelessWidget {
                 final bytes = await PdfReportService.buildPurchasingReportPdf(
                   purchaseOrders: p.purchaseOrders,
                   lowStockMaterials: p.lowStockMaterials,
+                  branchLabel: p.activeBranch.labelAr,
                 );
                 await PdfReportService.sharePdf(
                   bytes,

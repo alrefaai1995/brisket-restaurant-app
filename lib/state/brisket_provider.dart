@@ -1,6 +1,8 @@
 import 'package:flutter/foundation.dart';
 
+import '../data/seed_data.dart';
 import '../models/attendance_record.dart';
+import '../models/branch.dart';
 import '../models/grill_order.dart';
 import '../models/purchase_order.dart';
 import '../models/raw_material.dart';
@@ -17,13 +19,13 @@ class BrisketProvider extends ChangeNotifier {
   bool isBusy = false;
   String? errorMessage;
 
-  List<StaffMember> staff = [];
-  List<RestaurantTable> tables = [];
+  List<StaffMember> allStaff = [];
+  List<RestaurantTable> allTables = [];
   List<GrillDish> menuDishes = [];
-  List<GrillOrder> orders = [];
-  List<RawMaterial> materials = [];
-  List<PurchaseOrder> purchaseOrders = [];
-  List<AttendanceRecord> attendance = [];
+  List<GrillOrder> allOrders = [];
+  List<RawMaterial> allMaterials = [];
+  List<PurchaseOrder> allPurchaseOrders = [];
+  List<AttendanceRecord> allAttendance = [];
   int _orderCounter = 403;
   int _poCounter = 42;
 
@@ -33,13 +35,57 @@ class BrisketProvider extends ChangeNotifier {
 
   StaffMember? get currentStaff {
     if (_currentStaffId == null) return null;
-    for (final s in staff) {
+    for (final s in allStaff) {
       if (s.id == _currentStaffId) return s;
     }
     return null;
   }
 
   bool get isManager => currentStaff?.role == StaffRole.manager;
+
+  // ===========================================================================
+  // الفروع: القوائم all* تضم كل الفروع، وما دونها يخص الفرع النشط فقط
+  // ===========================================================================
+
+  Branch _managerBranch = Branch.hawari;
+
+  /// المدير يتنقّل بين الفروع، وبقية الموظفين مقيّدون بفرعهم.
+  Branch get activeBranch {
+    final me = currentStaff;
+    if (me == null || me.role == StaffRole.manager) return _managerBranch;
+    return me.branch;
+  }
+
+  void setActiveBranch(Branch branch) {
+    if (!isManager || branch == _managerBranch) return;
+    _managerBranch = branch;
+    notifyListeners();
+  }
+
+  void _signInAs(StaffMember member) {
+    _currentStaffId = member.id;
+    _managerBranch = member.branch;
+  }
+
+  List<StaffMember> get staff =>
+      allStaff.where((s) => s.branch == activeBranch).toList();
+  List<RestaurantTable> get tables =>
+      allTables.where((t) => t.branch == activeBranch).toList();
+  List<GrillOrder> get orders =>
+      allOrders.where((o) => o.branch == activeBranch).toList();
+  List<RawMaterial> get materials =>
+      allMaterials.where((m) => m.branch == activeBranch).toList();
+  List<PurchaseOrder> get purchaseOrders =>
+      allPurchaseOrders.where((po) => po.branch == activeBranch).toList();
+  List<AttendanceRecord> get attendance =>
+      allAttendance.where((a) => a.branch == activeBranch).toList();
+
+  /// عدد طلبات الشراء المنتظرة في فرع محدد (لتنبيه المدير لما يجري في الفرع الآخر).
+  int pendingApprovalCountFor(Branch branch) => allPurchaseOrders
+      .where((po) =>
+          po.branch == branch &&
+          po.status == PurchaseOrderStatus.pendingApproval)
+      .length;
 
   // إحصائيات فورية
   List<RawMaterial> get lowStockMaterials =>
@@ -84,27 +130,43 @@ class BrisketProvider extends ChangeNotifier {
   }
 
   void _applySnapshot(BrisketSnapshot snap) {
-    staff = List.of(snap.staff);
-    tables = List.of(snap.tables);
+    allStaff = List.of(snap.staff);
+    allTables = List.of(snap.tables);
     menuDishes = List.of(snap.menuDishes);
-    orders = List.of(snap.orders);
-    materials = List.of(snap.materials);
-    purchaseOrders = List.of(snap.purchaseOrders);
-    attendance = List.of(snap.attendance);
+    allOrders = List.of(snap.orders);
+    allMaterials = List.of(snap.materials);
+    allPurchaseOrders = List.of(snap.purchaseOrders);
+    allAttendance = List.of(snap.attendance);
     _orderCounter = snap.orderCounter;
     _poCounter = snap.poCounter;
+    _addMissingBranches();
+  }
+
+  /// بيانات محفوظة قبل دعم الفروع: كلها تخص الهواري، فنجهّز للفرع الجديد طاولات
+  /// فارغة ونسخة من قائمة المواد برصيد صفر حتى يُدخل الرصيد الفعلي.
+  void _addMissingBranches() {
+    for (final branch in Branch.values.skip(1)) {
+      if (allTables.any((t) => t.branch == branch)) continue;
+      allTables = [...allTables, ...SeedData.emptyTablesFor(branch)];
+      allMaterials = [
+        ...allMaterials,
+        ...allMaterials
+            .where((m) => m.branch == Branch.hawari)
+            .map((m) => m.forBranch(branch, currentQty: 0)),
+      ];
+    }
   }
 
   Future<void> _persist() async {
     await repository.saveSnapshot(
       BrisketSnapshot(
-        staff: staff,
-        tables: tables,
+        staff: allStaff,
+        tables: allTables,
         menuDishes: menuDishes,
-        orders: orders,
-        materials: materials,
-        purchaseOrders: purchaseOrders,
-        attendance: attendance,
+        orders: allOrders,
+        materials: allMaterials,
+        purchaseOrders: allPurchaseOrders,
+        attendance: allAttendance,
         orderCounter: _orderCounter,
         poCounter: _poCounter,
       ),
@@ -117,9 +179,9 @@ class BrisketProvider extends ChangeNotifier {
 
   Future<String?> loginWithPin(String pin) async {
     final trimmed = pin.trim();
-    for (final s in staff) {
+    for (final s in allStaff) {
       if (s.pin == trimmed) {
-        _currentStaffId = s.id;
+        _signInAs(s);
         notifyListeners();
         return null;
       }
@@ -137,12 +199,12 @@ class BrisketProvider extends ChangeNotifier {
       final matched = await repository.signInWithEmailPassword(
         email: email,
         password: password,
-        knownStaff: staff,
+        knownStaff: allStaff,
       );
       if (matched == null) {
         return 'بيانات الدخول غير صحيحة أو الحساب غير مسجّل في فريق Brisket.';
       }
-      _currentStaffId = matched.id;
+      _signInAs(matched);
       return null;
     } catch (e) {
       return 'فشل تسجيل الدخول: $e';
@@ -153,7 +215,7 @@ class BrisketProvider extends ChangeNotifier {
   }
 
   Future<void> loginQuick(String staffId) async {
-    _currentStaffId = staffId;
+    _signInAs(allStaff.firstWhere((s) => s.id == staffId));
     notifyListeners();
   }
 
@@ -177,7 +239,7 @@ class BrisketProvider extends ChangeNotifier {
     if (guestName.trim().isEmpty || time.trim().isEmpty) {
       return 'يرجى إدخال اسم صاحب الحجز ووقت الحضور.';
     }
-    tables = tables
+    allTables = allTables
         .map(
           (t) => t.id == tableId
               ? t.copyWith(
@@ -196,7 +258,7 @@ class BrisketProvider extends ChangeNotifier {
   }
 
   Future<void> cancelReservation(String tableId) async {
-    tables = tables
+    allTables = allTables
         .map(
           (t) => t.id == tableId
               ? t.copyWith(
@@ -212,7 +274,7 @@ class BrisketProvider extends ChangeNotifier {
   }
 
   Future<void> seatReservedTable(String tableId) async {
-    tables = tables
+    allTables = allTables
         .map(
           (t) => t.id == tableId
               ? t.copyWith(
@@ -227,7 +289,7 @@ class BrisketProvider extends ChangeNotifier {
   }
 
   Future<void> markTableClean(String tableId) async {
-    tables = tables
+    allTables = allTables
         .map(
           (t) => t.id == tableId
               ? t.copyWith(
@@ -245,9 +307,9 @@ class BrisketProvider extends ChangeNotifier {
   }
 
   Future<void> closeTableAndClean(String tableId) async {
-    final target = tables.firstWhere((t) => t.id == tableId);
+    final target = allTables.firstWhere((t) => t.id == tableId);
     if (target.activeOrderId != null) {
-      orders = orders
+      allOrders = allOrders
           .map(
             (o) => o.id == target.activeOrderId
                 ? o.copyWith(
@@ -258,7 +320,7 @@ class BrisketProvider extends ChangeNotifier {
           )
           .toList();
     }
-    tables = tables
+    allTables = allTables
         .map(
           (t) => t.id == tableId
               ? t.copyWith(
@@ -283,10 +345,11 @@ class BrisketProvider extends ChangeNotifier {
     if (items.isEmpty) {
       return 'يرجى اختيار صنف واحد على الأقل قبل إرسال الطلب للمطبخ.';
     }
-    final tb = tables.firstWhere((t) => t.id == tableId);
+    final tb = allTables.firstWhere((t) => t.id == tableId);
     final now = DateTime.now();
     final newOrder = GrillOrder(
       id: 'ord-${now.millisecondsSinceEpoch}',
+      branch: tb.branch,
       orderNumber: '#${_orderCounter++}',
       tableId: tb.id,
       tableCode: tb.code,
@@ -298,8 +361,8 @@ class BrisketProvider extends ChangeNotifier {
       updatedAt: now,
     );
 
-    orders = [newOrder, ...orders];
-    tables = tables
+    allOrders = [newOrder, ...allOrders];
+    allTables = allTables
         .map(
           (t) => t.id == tb.id
               ? t.copyWith(
@@ -318,8 +381,8 @@ class BrisketProvider extends ChangeNotifier {
   }
 
   Future<void> updateOrderStatus(String orderId, GrillOrderStatus next) async {
-    final target = orders.firstWhere((o) => o.id == orderId);
-    orders = orders
+    final target = allOrders.firstWhere((o) => o.id == orderId);
+    allOrders = allOrders
         .map(
           (o) => o.id == orderId
               ? o.copyWith(status: next, updatedAt: DateTime.now())
@@ -328,7 +391,7 @@ class BrisketProvider extends ChangeNotifier {
         .toList();
 
     if (next == GrillOrderStatus.cancelled) {
-      tables = tables
+      allTables = allTables
           .map(
             (t) => t.activeOrderId == target.id
                 ? t.copyWith(
@@ -350,7 +413,7 @@ class BrisketProvider extends ChangeNotifier {
   // ===========================================================================
 
   Future<void> adjustMaterialStock(String materialId, double delta) async {
-    materials = materials
+    allMaterials = allMaterials
         .map(
           (m) => m.id == materialId
               ? m.copyWith(
@@ -379,7 +442,7 @@ class BrisketProvider extends ChangeNotifier {
 
     final now = DateTime.now();
     if (existingId != null) {
-      materials = materials
+      allMaterials = allMaterials
           .map(
             (m) => m.id == existingId
                 ? m.copyWith(
@@ -398,6 +461,7 @@ class BrisketProvider extends ChangeNotifier {
     } else {
       final created = RawMaterial(
         id: 'rm-${now.millisecondsSinceEpoch}',
+        branch: activeBranch,
         name: name.trim(),
         category: category.trim(),
         unit: unit.trim(),
@@ -407,7 +471,7 @@ class BrisketProvider extends ChangeNotifier {
         defaultSupplier: defaultSupplier.trim(),
         updatedAt: now,
       );
-      materials = [created, ...materials];
+      allMaterials = [created, ...allMaterials];
     }
     notifyListeners();
     await _persist();
@@ -415,7 +479,7 @@ class BrisketProvider extends ChangeNotifier {
   }
 
   Future<void> deleteRawMaterial(String materialId) async {
-    materials = materials.where((m) => m.id != materialId).toList();
+    allMaterials = allMaterials.where((m) => m.id != materialId).toList();
     notifyListeners();
     await _persist();
   }
@@ -435,13 +499,14 @@ class BrisketProvider extends ChangeNotifier {
     if (unitCostLyd <= 0) return 'يرجى إدخال سعر وحدة صحيح بالدينار الليبي.';
     if (supplierName.trim().isEmpty) return 'يرجى إدخال اسم المورّد.';
 
-    final mat = materials.firstWhere((m) => m.id == materialId);
+    final mat = allMaterials.firstWhere((m) => m.id == materialId);
     final now = DateTime.now();
     final actor = currentStaff;
     final autoApproved = actor?.role == StaffRole.manager;
 
     final po = PurchaseOrder(
       id: 'po-${now.millisecondsSinceEpoch}',
+      branch: mat.branch,
       poNumber: 'PO-${now.year}-${(_poCounter++).toString().padLeft(3, '0')}',
       materialId: mat.id,
       materialName: mat.name,
@@ -458,7 +523,7 @@ class BrisketProvider extends ChangeNotifier {
       createdAt: now,
     );
 
-    purchaseOrders = [po, ...purchaseOrders];
+    allPurchaseOrders = [po, ...allPurchaseOrders];
     notifyListeners();
     await _persist();
     return null;
@@ -468,7 +533,7 @@ class BrisketProvider extends ChangeNotifier {
     if (!isManager) {
       return 'اعتماد طلبات الشراء متاح لصلاحية المدير فقط.';
     }
-    purchaseOrders = purchaseOrders
+    allPurchaseOrders = allPurchaseOrders
         .map(
           (po) => po.id == poId
               ? po.copyWith(
@@ -487,7 +552,7 @@ class BrisketProvider extends ChangeNotifier {
     if (!isManager) {
       return 'رفض طلبات الشراء متاح لصلاحية المدير فقط.';
     }
-    purchaseOrders = purchaseOrders
+    allPurchaseOrders = allPurchaseOrders
         .map(
           (po) => po.id == poId
               ? po.copyWith(
@@ -506,11 +571,11 @@ class BrisketProvider extends ChangeNotifier {
 
   /// استلام طلب شراء معتمد وإضافة الكمية تلقائياً إلى رصيد المادة الخام في المخزون.
   Future<String?> receivePurchaseOrderIntoStock(String poId) async {
-    final po = purchaseOrders.firstWhere((p) => p.id == poId);
+    final po = allPurchaseOrders.firstWhere((p) => p.id == poId);
     if (po.status != PurchaseOrderStatus.approved) {
       return 'لا يمكن استلام الطلب قبل موافقة المدير عليه.';
     }
-    final matIndex = materials.indexWhere((m) => m.id == po.materialId);
+    final matIndex = allMaterials.indexWhere((m) => m.id == po.materialId);
     if (matIndex == -1) {
       return 'المادة الخام المرتبطة بهذا الطلب غير موجودة في المخزون.';
     }
@@ -520,17 +585,17 @@ class BrisketProvider extends ChangeNotifier {
       status: PurchaseOrderStatus.received,
       receivedAt: now,
     );
-    final oldMat = materials[matIndex];
+    final oldMat = allMaterials[matIndex];
     final updatedMat = oldMat.copyWith(
       currentQty: oldMat.currentQty + po.quantity,
       unitCostLyd: po.unitCostLyd,
       updatedAt: now,
     );
 
-    purchaseOrders =
-        purchaseOrders.map((p) => p.id == poId ? updatedPo : p).toList();
-    materials =
-        materials.map((m) => m.id == oldMat.id ? updatedMat : m).toList();
+    allPurchaseOrders =
+        allPurchaseOrders.map((p) => p.id == poId ? updatedPo : p).toList();
+    allMaterials =
+        allMaterials.map((m) => m.id == oldMat.id ? updatedMat : m).toList();
     notifyListeners();
 
     await repository.receivePurchaseOrderAtomically(
@@ -546,11 +611,11 @@ class BrisketProvider extends ChangeNotifier {
   // ===========================================================================
 
   Future<void> toggleClockShift(String staffId) async {
-    final target = staff.firstWhere((s) => s.id == staffId);
+    final target = allStaff.firstWhere((s) => s.id == staffId);
     final now = DateTime.now();
     final starting = !target.onShift;
 
-    staff = staff
+    allStaff = allStaff
         .map(
           (s) => s.id == staffId
               ? s.copyWith(
@@ -563,20 +628,21 @@ class BrisketProvider extends ChangeNotifier {
         .toList();
 
     if (starting) {
-      attendance = [
+      allAttendance = [
         AttendanceRecord(
           id: 'att-${now.millisecondsSinceEpoch}',
+          branch: target.branch,
           staffId: target.id,
           staffName: target.name,
           roleLabel: target.role.labelAr,
           clockIn: now,
           shiftLabel: target.shiftType.labelAr,
         ),
-        ...attendance,
+        ...allAttendance,
       ];
     } else {
       bool closedOne = false;
-      attendance = attendance.map((rec) {
+      allAttendance = allAttendance.map((rec) {
         if (!closedOne && rec.staffId == staffId && rec.isOpen) {
           closedOne = true;
           return rec.copyWith(clockOut: now);
@@ -598,15 +664,17 @@ class BrisketProvider extends ChangeNotifier {
     required double advancesLyd,
     required ShiftType shiftType,
     bool? payrollPaidThisMonth,
+    Branch? branch,
   }) async {
     if (!isManager) return 'تعديل الرواتب متاح للمدير فقط.';
     if (baseSalaryLyd < 0 || overtimeHours < 0 || deductionsLyd < 0 || advancesLyd < 0) {
       return 'القيم المالية لا يمكن أن تكون سالبة.';
     }
-    staff = staff
+    allStaff = allStaff
         .map(
           (s) => s.id == staffId
               ? s.copyWith(
+                  branch: branch,
                   baseSalaryLyd: baseSalaryLyd,
                   overtimeHourlyRateLyd: overtimeHourlyRateLyd,
                   overtimeHours: overtimeHours,
@@ -633,19 +701,21 @@ class BrisketProvider extends ChangeNotifier {
     required ShiftType shiftType,
     required double baseSalaryLyd,
     required String password,
+    Branch? branch,
   }) async {
     if (!isManager) return 'إضافة الموظفين متاحة للمدير فقط.';
     if (name.trim().isEmpty) return 'يرجى إدخال اسم الموظف.';
     if (!RegExp(r'^\d{4}$').hasMatch(pin.trim())) {
       return 'رمز PIN يجب أن يتكوّن من 4 أرقام.';
     }
-    if (staff.any((s) => s.pin == pin.trim())) {
+    if (allStaff.any((s) => s.pin == pin.trim())) {
       return 'رمز PIN مستخدم بالفعل لموظف آخر.';
     }
     if (baseSalaryLyd <= 0) return 'يرجى إدخال راتب أساسي صحيح بالدينار الليبي.';
 
     final created = StaffMember(
       id: 'st-${DateTime.now().millisecondsSinceEpoch}',
+      branch: branch ?? activeBranch,
       name: name.trim(),
       email: email.trim().isEmpty
           ? 'staff${DateTime.now().millisecondsSinceEpoch}@brisket.ly'
@@ -669,7 +739,7 @@ class BrisketProvider extends ChangeNotifier {
       );
     }
 
-    staff = [...staff, created];
+    allStaff = [...allStaff, created];
     notifyListeners();
     await _persist();
     return null;
@@ -680,7 +750,7 @@ class BrisketProvider extends ChangeNotifier {
     if (staffId == _currentStaffId) {
       return 'لا يمكن حذف الحساب المسجّل الدخول به حالياً.';
     }
-    staff = staff.where((s) => s.id != staffId).toList();
+    allStaff = allStaff.where((s) => s.id != staffId).toList();
     notifyListeners();
     await _persist();
     return null;
@@ -758,8 +828,8 @@ class BrisketProvider extends ChangeNotifier {
       final snap = await repository.loadAll();
       _applySnapshot(snap);
       if (_currentStaffId != null &&
-          !staff.any((s) => s.id == _currentStaffId)) {
-        _currentStaffId = staff.first.id;
+          !allStaff.any((s) => s.id == _currentStaffId)) {
+        _signInAs(allStaff.first);
       }
     } finally {
       isBusy = false;

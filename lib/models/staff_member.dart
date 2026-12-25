@@ -1,3 +1,5 @@
+import 'branch.dart';
+
 enum StaffRole { manager, waiter, kitchen, procurement }
 
 extension StaffRoleX on StaffRole {
@@ -38,6 +40,7 @@ extension ShiftTypeX on ShiftType {
 class StaffMember {
   const StaffMember({
     required this.id,
+    this.branch = Branch.hawari,
     required this.name,
     required this.email,
     required this.phone,
@@ -55,6 +58,7 @@ class StaffMember {
   });
 
   final String id;
+  final Branch branch;
   final String name;
   final String email;
   final String phone;
@@ -79,6 +83,7 @@ class StaffMember {
 
   StaffMember copyWith({
     String? id,
+    Branch? branch,
     String? name,
     String? email,
     String? phone,
@@ -97,6 +102,7 @@ class StaffMember {
   }) {
     return StaffMember(
       id: id ?? this.id,
+      branch: branch ?? this.branch,
       name: name ?? this.name,
       email: email ?? this.email,
       phone: phone ?? this.phone,
@@ -118,6 +124,7 @@ class StaffMember {
 
   Map<String, dynamic> toMap() => {
         'id': id,
+        'branch': branch.name,
         'name': name,
         'email': email,
         'phone': phone,
@@ -136,6 +143,7 @@ class StaffMember {
 
   factory StaffMember.fromMap(Map<String, dynamic> map) => StaffMember(
         id: map['id'] as String? ?? '',
+        branch: BranchX.fromCode(map['branch'] as String?),
         name: map['name'] as String? ?? '',
         email: map['email'] as String? ?? '',
         phone: map['phone'] as String? ?? '',
