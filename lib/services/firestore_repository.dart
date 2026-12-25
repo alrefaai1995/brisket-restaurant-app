@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -14,8 +16,8 @@ typedef _Json = Map<String, dynamic>;
 
 /// تنفيذ Firebase Auth + Cloud Firestore الفعلي لمشروع Brisket.
 ///
-/// يحتفظ بآخر نسخة معروفة من السحابة ولا يكتب إلا ما تغيّر عنها، لأن قواعد
-/// الحماية ترفض الدفعة كاملة إن تضمّنت سجلاً لا يحق للموظف تعديله.
+/// يتابع البيانات لحظياً، ويحتفظ بما يعرضه التطبيق حالياً فلا يكتب إلا ما تغيّر
+/// عنه: قواعد الحماية ترفض الدفعة كاملة إن تضمّنت سجلاً لا يحق للموظف تعديله.
 class FirestoreBrisketRepository implements BrisketRepository {
   FirestoreBrisketRepository({
     FirebaseFirestore? firestore,
@@ -33,137 +35,223 @@ class FirestoreBrisketRepository implements BrisketRepository {
 
   FirebaseAuth get _auth => _injectedAuth ?? FirebaseAuth.instance;
 
-  /// مسار الوثيقة ← محتواها كما نعرفه في السحابة.
-  Map<String, _Json> _synced = {};
+  /// اسم المجموعة ← المعرّف ← المحتوى كما هو معروض في التطبيق الآن.
+  /// يتغيّر مع قوائم BrisketProvider في اللحظة نفسها، وإلا عُدّ تحديث جهاز آخر
+  /// تعديلاً محلياً وكُتب فوقه.
+  final Map<String, Map<String, _Json>> _shown = {};
 
-  /// الكتابات تُنفّذ واحدة تلو الأخرى، وإلا حُسب فرق الرصيد نفسه مرتين.
-  Future<void> _lastWrite = Future.value();
-
-  Future<void> _enqueue(Future<void> Function() write) {
-    final result = _lastWrite.then((_) => write());
-    _lastWrite = result.catchError((_) {});
-    return result;
-  }
+  List<StreamSubscription<void>> _subscriptions = [];
 
   @override
   bool get isCloudMode => true;
 
   @override
-  Future<BrisketSnapshot> loadAll({StaffMember? viewer}) async {
-    if (viewer == null) {
-      throw StateError('تحميل بيانات السحابة يتطلب تسجيل الدخول أولاً');
-    }
-    final isManager = viewer.role == StaffRole.manager;
-    final synced = <String, _Json>{};
+  Future<BrisketSnapshot> loadAll() =>
+      throw UnsupportedError('السحابة تُقرأ عبر startSync');
 
-    Future<List<_Json>> read(Query<_Json> query) async {
-      final snap = await query.get();
-      return snap.docs.map((d) {
-        synced[d.reference.path] = d.data();
-        return {...d.data(), 'id': d.id};
-      }).toList();
+  @override
+  Future<void> startSync({
+    required StaffMember viewer,
+    required void Function(CloudUpdate update) onUpdate,
+    required void Function(Object error) onError,
+  }) async {
+    await _stopSync();
+    final isManager = viewer.role == StaffRole.manager;
+    final firstLoads = <Future<void>>[];
+
+    void listen<T>(
+      String name,
+      Stream<List<_Json>> source,
+      T Function(_Json) parse,
+      _Json Function(T) toMap,
+      CloudUpdate Function(List<T>) update, {
+      int Function(T, T)? sort,
+    }) {
+      final ready = Completer<void>();
+      firstLoads.add(ready.future);
+      _subscriptions.add(
+        source.listen(
+          (docs) {
+            final items = docs.map(parse).toList();
+            if (sort != null) items.sort(sort);
+            _shown[name] = {
+              for (final m in items.map(toMap)) m['id'] as String: m,
+            };
+            onUpdate(update(items));
+            if (!ready.isCompleted) ready.complete();
+          },
+          onError: (Object e) {
+            if (ready.isCompleted) {
+              onError(e);
+            } else {
+              ready.completeError(e);
+            }
+          },
+        ),
+      );
     }
+
+    Stream<List<_Json>> watch(Query<_Json> query) => query.snapshots().map(
+          (snap) => [
+            for (final d in snap.docs) {...d.data(), 'id': d.id},
+          ],
+        );
 
     // المدير يقرأ كل الفروع، وغيره يقيّد الاستعلام بفرعه كما تشترط القواعد
-    Future<List<_Json>> readBranch(String name) {
+    Stream<List<_Json>> watchBranch(String name) {
       final col = _db.collection(name);
-      return read(
+      return watch(
         isManager ? col : col.where('branch', isEqualTo: viewer.branch.name),
       );
     }
 
-    final attendanceCol = _db.collection('attendance');
-    final results = await Future.wait([
-      readBranch('tables'),
-      readBranch('menu_dishes'),
-      readBranch('orders'),
-      readBranch('raw_materials'),
-      viewer.role == StaffRole.waiter
-          ? Future.value(<_Json>[])
-          : readBranch('purchase_orders'),
-      read(
-        isManager
-            ? attendanceCol.orderBy('clockIn', descending: true).limit(60)
-            : attendanceCol.where('staffId', isEqualTo: viewer.id),
-      ),
-      if (isManager) read(_db.collection('staff')),
-    ]);
-
-    final List<StaffMember> staff;
-    if (isManager) {
-      staff = results[6].map(StaffMember.fromMap).toList();
-    } else {
-      final doc = await _db.collection('staff').doc(viewer.id).get();
-      synced[doc.reference.path] = doc.data()!;
-      staff = [
-        StaffMember.fromMap({...doc.data()!, 'id': doc.id}),
-      ];
-    }
-
-    final counters = await _db.collection('meta').doc('counters').get();
-    final meta = counters.data();
-    if (meta != null) synced[counters.reference.path] = meta;
-
-    _synced = synced;
-    return BrisketSnapshot(
-      staff: staff,
-      tables: results[0].map(RestaurantTable.fromMap).toList()
-        ..sort((a, b) => a.code.compareTo(b.code)),
-      menuDishes: results[1].map(GrillDish.fromMap).toList(),
-      orders: results[2].map(GrillOrder.fromMap).toList()
-        ..sort((a, b) => b.createdAt.compareTo(a.createdAt)),
-      materials: results[3].map(RawMaterial.fromMap).toList(),
-      purchaseOrders: results[4].map(PurchaseOrder.fromMap).toList()
-        ..sort((a, b) => b.createdAt.compareTo(a.createdAt)),
-      attendance: results[5].map(AttendanceRecord.fromMap).toList()
-        ..sort((a, b) => b.clockIn.compareTo(a.clockIn)),
-      orderCounter: (meta?['orderCounter'] as num?)?.toInt() ?? 1,
-      poCounter: (meta?['poCounter'] as num?)?.toInt() ?? 1,
+    final attendance = _db.collection('attendance');
+    listen(
+      'staff',
+      isManager
+          ? watch(_db.collection('staff'))
+          : _db.collection('staff').doc(viewer.id).snapshots().map(
+                (d) => [
+                  if (d.exists) {...d.data()!, 'id': d.id},
+                ],
+              ),
+      StaffMember.fromMap,
+      (s) => s.toMap(),
+      (list) => CloudUpdate(staff: list),
     );
+    listen(
+      'tables',
+      watchBranch('tables'),
+      RestaurantTable.fromMap,
+      (t) => t.toMap(),
+      (list) => CloudUpdate(tables: list),
+      sort: (a, b) => a.code.compareTo(b.code),
+    );
+    listen(
+      'menu_dishes',
+      watchBranch('menu_dishes'),
+      GrillDish.fromMap,
+      (d) => d.toMap(),
+      (list) => CloudUpdate(menuDishes: list),
+    );
+    listen(
+      'orders',
+      watchBranch('orders'),
+      GrillOrder.fromMap,
+      (o) => o.toMap(),
+      (list) => CloudUpdate(orders: list),
+      sort: (a, b) => b.createdAt.compareTo(a.createdAt),
+    );
+    listen(
+      'raw_materials',
+      watchBranch('raw_materials'),
+      RawMaterial.fromMap,
+      (m) => m.toMap(),
+      (list) => CloudUpdate(materials: list),
+    );
+    listen(
+      'purchase_orders',
+      // القواعد لا تسمح للصالة بقراءة المشتريات
+      viewer.role == StaffRole.waiter
+          ? Stream.value(const <_Json>[])
+          : watchBranch('purchase_orders'),
+      PurchaseOrder.fromMap,
+      (po) => po.toMap(),
+      (list) => CloudUpdate(purchaseOrders: list),
+      sort: (a, b) => b.createdAt.compareTo(a.createdAt),
+    );
+    listen(
+      'attendance',
+      watch(
+        isManager
+            ? attendance.orderBy('clockIn', descending: true).limit(60)
+            : attendance.where('staffId', isEqualTo: viewer.id),
+      ),
+      AttendanceRecord.fromMap,
+      (a) => a.toMap(),
+      (list) => CloudUpdate(attendance: list),
+      sort: (a, b) => b.clockIn.compareTo(a.clockIn),
+    );
+
+    try {
+      await Future.wait(firstLoads);
+      if (isManager) await _ensureCounters();
+    } catch (_) {
+      await _stopSync();
+      rethrow;
+    }
+  }
+
+  Future<void> _stopSync() async {
+    final old = _subscriptions;
+    _subscriptions = [];
+    await Future.wait(old.map((s) => s.cancel()));
+  }
+
+  DocumentReference<_Json> get _counters =>
+      _db.collection('meta').doc('counters');
+
+  Future<void> _ensureCounters() async {
+    if ((await _counters.get()).exists) return;
+    await _counters.set({'orderCounter': 1, 'poCounter': 1});
   }
 
   @override
-  Future<void> saveSnapshot(BrisketSnapshot snapshot) =>
-      _enqueue(() => _writeChanges(snapshot));
+  Future<int> reserveNumber(NumberSeries series) {
+    final field = switch (series) {
+      NumberSeries.order => 'orderCounter',
+      NumberSeries.purchaseOrder => 'poCounter',
+    };
+    return _db.runTransaction((tx) async {
+      final doc = await tx.get(_counters);
+      final number = (doc.data()![field] as num).toInt();
+      tx.update(_counters, {field: number + 1});
+      return number;
+    });
+  }
 
-  Future<void> _writeChanges(BrisketSnapshot snapshot) async {
-    final target = <String, _Json>{
-      for (final s in snapshot.staff) 'staff/${s.id}': s.toMap(),
-      for (final t in snapshot.tables) 'tables/${t.id}': t.toMap(),
-      for (final d in snapshot.menuDishes) 'menu_dishes/${d.id}': d.toMap(),
-      for (final o in snapshot.orders) 'orders/${o.id}': o.toMap(),
-      for (final m in snapshot.materials) 'raw_materials/${m.id}': m.toMap(),
-      for (final po in snapshot.purchaseOrders)
-        'purchase_orders/${po.id}': po.toMap(),
-      for (final a in snapshot.attendance) 'attendance/${a.id}': a.toMap(),
-      'meta/counters': {
-        'orderCounter': snapshot.orderCounter,
-        'poCounter': snapshot.poCounter,
-      },
+  @override
+  Future<void> saveSnapshot(BrisketSnapshot snapshot) async {
+    Map<String, _Json> byId(Iterable<_Json> maps) => {
+          for (final m in maps) m['id'] as String: m,
+        };
+    final target = {
+      'staff': byId(snapshot.staff.map((e) => e.toMap())),
+      'tables': byId(snapshot.tables.map((e) => e.toMap())),
+      'menu_dishes': byId(snapshot.menuDishes.map((e) => e.toMap())),
+      'orders': byId(snapshot.orders.map((e) => e.toMap())),
+      'raw_materials': byId(snapshot.materials.map((e) => e.toMap())),
+      'purchase_orders': byId(snapshot.purchaseOrders.map((e) => e.toMap())),
+      'attendance': byId(snapshot.attendance.map((e) => e.toMap())),
     };
 
+    // تُحسب الفروق قبل أي انتظار، حتى لا يصل تحديث من جهاز آخر في المنتصف
     final writes = <void Function(WriteBatch)>[];
-    target.forEach((path, next) {
-      final ref = _db.doc(path);
-      final before = _synced[path];
-      if (before == null) {
-        writes.add((batch) => batch.set(ref, next));
-        return;
+    target.forEach((name, items) {
+      final shown = _shown[name] ?? const {};
+      final col = _db.collection(name);
+      items.forEach((id, next) {
+        final before = shown[id];
+        if (before == null) {
+          writes.add((batch) => batch.set(col.doc(id), next));
+          return;
+        }
+        final changes = <String, dynamic>{
+          for (final e in next.entries)
+            if (!_sameValue(before[e.key], e.value))
+              e.key: _asIncrement(e.key, before[e.key], e.value),
+        };
+        if (changes.isNotEmpty) {
+          writes.add((batch) => batch.update(col.doc(id), changes));
+        }
+      });
+      for (final id in shown.keys) {
+        if (!items.containsKey(id)) {
+          writes.add((batch) => batch.delete(col.doc(id)));
+        }
       }
-      final changes = <String, dynamic>{
-        for (final e in next.entries)
-          if (!before.containsKey(e.key) || !_sameValue(before[e.key], e.value))
-            e.key: _incrementIfCounter(e.key, before[e.key], e.value),
-      };
-      if (changes.isNotEmpty) {
-        writes.add((batch) => batch.update(ref, changes));
-      }
+      _shown[name] = items;
     });
-    for (final path in _synced.keys) {
-      if (!target.containsKey(path)) {
-        writes.add((batch) => batch.delete(_db.doc(path)));
-      }
-    }
 
     for (var i = 0; i < writes.length; i += _maxBatchWrites) {
       final batch = _db.batch();
@@ -172,17 +260,13 @@ class FirestoreBrisketRepository implements BrisketRepository {
       }
       await batch.commit();
     }
-    _synced = target;
   }
 
-  /// الأرصدة والعدّادات تُرسل كفرق حتى لا يمحو جهاز ما سجّله جهاز آخر.
-  static Object? _incrementIfCounter(String key, Object? before, Object? next) {
-    const counters = {'currentQty', 'orderCounter', 'poCounter'};
-    if (counters.contains(key) && before is num && next is num) {
-      return FieldValue.increment(next - before);
-    }
-    return next;
-  }
+  /// الرصيد يُرسل كفرق حتى لا يمحو جهاز ما سجّله جهاز آخر.
+  static Object? _asIncrement(String key, Object? before, Object? next) =>
+      key == 'currentQty' && before is num && next is num
+          ? FieldValue.increment(next - before)
+          : next;
 
   static bool _sameValue(Object? a, Object? b) {
     if (a is List && b is List) {
@@ -252,48 +336,32 @@ class FirestoreBrisketRepository implements BrisketRepository {
 
   @override
   Future<void> signOut() async {
+    await _stopSync();
+    _shown.clear();
     await _auth.signOut();
-    _synced = {};
   }
 
   @override
   Future<void> receivePurchaseOrderAtomically({
     required PurchaseOrder updatedPo,
     required RawMaterial updatedMaterial,
-  }) =>
-      _enqueue(() => _receive(updatedPo, updatedMaterial));
-
-  Future<void> _receive(PurchaseOrder po, RawMaterial material) async {
-    final poRef = _db.collection('purchase_orders').doc(po.id);
-    final matRef = _db.collection('raw_materials').doc(material.id);
-    final poChanges = {
-      'status': po.status.name,
-      'receivedAt': po.receivedAt?.millisecondsSinceEpoch,
-    };
-    final matChanges = {
-      'unitCostLyd': material.unitCostLyd,
-      'updatedAt': material.updatedAt.millisecondsSinceEpoch,
-    };
-
+  }) async {
+    final poRef = _db.collection('purchase_orders').doc(updatedPo.id);
+    final matRef = _db.collection('raw_materials').doc(updatedMaterial.id);
     await _db.runTransaction((tx) async {
       final current = await tx.get(poRef);
       if (current.data()?['status'] != PurchaseOrderStatus.approved.name) {
         throw StateError('الطلب غير معتمد أو سبق استلامه');
       }
       tx.update(matRef, {
-        ...matChanges,
-        'currentQty': FieldValue.increment(po.quantity),
+        'currentQty': FieldValue.increment(updatedPo.quantity),
+        'unitCostLyd': updatedMaterial.unitCostLyd,
+        'updatedAt': updatedMaterial.updatedAt.millisecondsSinceEpoch,
       });
-      tx.update(poRef, poChanges);
+      tx.update(poRef, {
+        'status': updatedPo.status.name,
+        'receivedAt': updatedPo.receivedAt?.millisecondsSinceEpoch,
+      });
     });
-
-    // كُتبت بالفعل، فلا يعيد saveSnapshot إضافة الكمية
-    final qtyBefore = _synced[matRef.path]?['currentQty'] as num? ?? 0;
-    _synced[poRef.path] = {...?_synced[poRef.path], ...poChanges};
-    _synced[matRef.path] = {
-      ...?_synced[matRef.path],
-      ...matChanges,
-      'currentQty': qtyBefore + po.quantity,
-    };
   }
 }

@@ -2,17 +2,25 @@ import 'package:brisket_app/models/branch.dart';
 import 'package:brisket_app/models/grill_order.dart';
 import 'package:brisket_app/models/purchase_order.dart';
 import 'package:brisket_app/models/staff_member.dart';
+import 'package:brisket_app/services/brisket_repository.dart';
 import 'package:brisket_app/services/firestore_repository.dart';
 import 'package:brisket_app/state/brisket_provider.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+class _NoAuth extends Fake implements FirebaseAuth {
+  @override
+  Future<void> signOut() async {}
+}
 
 /// Firestore وهمي مع دخول مباشر بالـ uid بدل Firebase Auth.
 class _Repo extends FirestoreBrisketRepository {
   _Repo(this.db)
       : super(
           firestore: db,
+          auth: _NoAuth(),
           createAccount: (email, _) async => 'uid-${email.split('@').first}',
         );
 
@@ -30,8 +38,32 @@ class _Repo extends FirestoreBrisketRepository {
         : null;
   }
 
+  /// يحاكي رفض الخادم للحفظ.
+  bool rejectSaves = false;
+
   @override
-  Future<void> signOut() async {}
+  Future<void> saveSnapshot(BrisketSnapshot snapshot) =>
+      rejectSaves ? Future.error('denied') : super.saveSnapshot(snapshot);
+}
+
+/// يمهل المزامنة لتوصل التغييرات إلى الأجهزة الأخرى.
+Future<void> _sync() => Future<void>.delayed(const Duration(milliseconds: 30));
+
+Future<String?> _order(BrisketProvider p, String tableId) {
+  final dish = p.menuDishes.first;
+  return p.createGrillOrder(
+    tableId: tableId,
+    items: [
+      OrderLineItem(
+        dishId: dish.id,
+        dishName: dish.name,
+        unitPriceLyd: dish.priceLyd,
+        quantity: 1,
+      ),
+    ],
+    kitchenNotes: '',
+    guestCount: 2,
+  );
 }
 
 const _collections = [
@@ -58,6 +90,7 @@ Future<Map<String, Set<String>>> _changesDuring(
 ) async {
   final before = await _dump(db);
   await action();
+  await _sync();
   final after = await _dump(db);
   expect(after.keys, containsAll(before.keys));
   return {
@@ -79,7 +112,7 @@ void main() {
     final p = BrisketProvider(repository: _Repo(db));
     await p.initialize();
     expect(await p.loginWithEmailPassword(uid, 'secret'), isNull);
-    expect(p.hasUnsavedChanges, isFalse);
+    expect(p.cloudNotice, CloudNotice.none);
     return p;
   }
 
@@ -235,7 +268,105 @@ void main() {
     expect(await second.receivePurchaseOrderIntoStock(poId), isNotNull);
     final doc = await db.doc('raw_materials/$id').get();
     expect(doc.data()!['currentQty'], 10);
+    await _sync();
     expect(first.purchaseOrders.single.status, PurchaseOrderStatus.received);
+  });
+
+  test('طلب الصالة يظهر في المطبخ فوراً، وحالته تعود للصالة', () async {
+    final waiter = await login('uid-waiter');
+    final chef = await login('uid-chef');
+    expect(await _order(waiter, waiter.tables.first.id), isNull);
+    await _sync();
+    expect(chef.activeKitchenOrders.length, 1);
+    expect(chef.occupiedTablesCount, 1);
+
+    await chef.updateOrderStatus(
+      chef.orders.single.id,
+      GrillOrderStatus.ready,
+    );
+    await _sync();
+    expect(waiter.orders.single.status, GrillOrderStatus.ready);
+  });
+
+  test('تحديث وارد لا يُكتب فوقه عند حفظ شيء آخر', () async {
+    final waiter = await login('uid-waiter');
+    final chef = await login('uid-chef');
+    await _order(waiter, waiter.tables.first.id);
+    await _sync();
+    final id = chef.orders.single.id;
+    // الحفظان في اللحظة نفسها، قبل أن يعلم أي جهاز بتعديل الآخر
+    await Future.wait([
+      chef.updateOrderStatus(id, GrillOrderStatus.grilling),
+      waiter.reserveTable(
+        tableId: waiter.tables.last.id,
+        guestName: 'ضيف',
+        phone: '',
+        time: '20:00',
+        guests: 2,
+      ),
+    ]);
+    await _sync();
+    for (final p in [waiter, chef]) {
+      expect(p.orders.single.status, GrillOrderStatus.grilling);
+      expect(p.tables.last.reservationName, 'ضيف');
+    }
+  });
+
+  test('أرقام الطلبات لا تتكرر، والضغط المزدوج لا يرسل طلبين', () async {
+    final a = await login('uid-waiter');
+    final b = await login('uid-waiter');
+    await _order(a, a.tables[0].id);
+    await _order(b, b.tables[1].id);
+    await _order(a, a.tables[2].id);
+    final results = await Future.wait([
+      _order(b, b.tables[3].id),
+      _order(b, b.tables[3].id),
+    ]);
+    expect(results.where((e) => e == null).length, 1);
+    await _sync();
+    final numbers = a.orders.map((o) => o.orderNumber).toList();
+    expect(numbers.length, 4);
+    expect(numbers.toSet().length, 4);
+  });
+
+  test('الحفظ المرفوض يعيد عرض البيانات الفعلية وينبّه الموظف', () async {
+    final repo = _Repo(db);
+    final chef = BrisketProvider(repository: repo);
+    await chef.initialize();
+    await chef.loginWithEmailPassword('uid-chef', 'secret');
+    final dish = chef.menuDishes.first;
+    repo.rejectSaves = true;
+    await chef.toggleDishAvailability(dish.id);
+    expect(chef.cloudNotice, CloudNotice.rejected);
+    expect(
+      chef.menuDishes.firstWhere((d) => d.id == dish.id).available,
+      isTrue,
+    );
+  });
+
+  test('نقل موظف أو حذفه يسري وهو داخل التطبيق', () async {
+    final boss = await login('boss');
+    final waiter = await login('uid-waiter');
+    final s = boss.allStaff.firstWhere((s) => s.id == 'uid-waiter');
+    await boss.updateStaffPayroll(
+      staffId: s.id,
+      baseSalaryLyd: s.baseSalaryLyd,
+      overtimeHourlyRateLyd: s.overtimeHourlyRateLyd,
+      overtimeHours: 0,
+      deductionsLyd: 0,
+      advancesLyd: 0,
+      shiftType: s.shiftType,
+      branch: Branch.hawari,
+    );
+    await _sync();
+    expect(waiter.activeBranch, Branch.hawari);
+    expect(waiter.tables.length, 8);
+    expect(waiter.allTables.every((t) => t.branch == Branch.hawari), isTrue);
+
+    await boss.deleteStaffMember(s.id);
+    await _sync();
+    expect(waiter.currentStaff, isNull);
+    expect(waiter.allTables, isEmpty);
   });
 
   test('حذف المدير لموظف يصل إلى السحابة', () async {

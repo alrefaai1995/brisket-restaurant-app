@@ -32,7 +32,7 @@ class LocalBrisketRepository implements BrisketRepository {
       );
 
   @override
-  Future<BrisketSnapshot> loadAll({StaffMember? viewer}) async {
+  Future<BrisketSnapshot> loadAll() async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(_storageKey);
     if (raw == null || raw.isEmpty) {
@@ -97,6 +97,19 @@ class LocalBrisketRepository implements BrisketRepository {
     };
     await prefs.setString(_storageKey, jsonEncode(payload));
   }
+
+  @override
+  Future<void> startSync({
+    required StaffMember viewer,
+    required void Function(CloudUpdate update) onUpdate,
+    required void Function(Object error) onError,
+  }) async {}
+
+  /// العدّادات المحلية يديرها BrisketProvider لأن الجهاز واحد.
+  @override
+  Future<int> reserveNumber(NumberSeries series) => throw UnsupportedError(
+        'أرقام الوضع المحلي تُدار في BrisketProvider',
+      );
 
   @override
   Future<void> resetToSeedData() async {

@@ -338,21 +338,7 @@ class _HomeShellState extends State<HomeShell> {
       ),
       body: Column(
         children: [
-          if (provider.hasUnsavedChanges)
-            MaterialBanner(
-              backgroundColor: BrisketColors.charcoalElevated,
-              leading: const Icon(
-                Icons.cloud_off_rounded,
-                color: BrisketColors.warning,
-              ),
-              content: const Text('آخر التعديلات لم تُحفظ بعد.'),
-              actions: [
-                TextButton(
-                  onPressed: provider.retrySave,
-                  child: const Text('إعادة المحاولة'),
-                ),
-              ],
-            ),
+          if (provider.cloudNotice != CloudNotice.none) const _CloudBanner(),
           if (provider.isManager) const _BranchSwitcher(),
           Expanded(
             // مفتاح الفرع يصفّر عوامل التصفية وأي حالة محلية عند تبديل الفرع
@@ -421,6 +407,51 @@ class _BranchSwitcher extends StatelessWidget {
           onSelectionChanged: (value) =>
               provider.setActiveBranch(value.first),
         ),
+      ),
+    );
+  }
+}
+
+class _CloudBanner extends StatelessWidget {
+  const _CloudBanner();
+
+  @override
+  Widget build(BuildContext context) {
+    final provider = context.watch<BrisketProvider>();
+    final (text, action, onPressed) = switch (provider.cloudNotice) {
+      CloudNotice.none => ('', null, null),
+      CloudNotice.pending => (
+          'لا يوجد اتصال. سيُحفظ آخر تعديل عند عودة الإنترنت، فلا تغلق التطبيق.',
+          null,
+          null,
+        ),
+      CloudNotice.rejected => (
+          'رفض الخادم آخر تعديل ولم يُحفظ. راجع البيانات المعروضة.',
+          'حسناً',
+          provider.dismissCloudNotice,
+        ),
+      CloudNotice.disconnected => (
+          'توقف التحديث الفوري. قد لا تكون البيانات المعروضة محدّثة.',
+          'إعادة الاتصال',
+          provider.reconnect,
+        ),
+    };
+    return Container(
+      width: double.infinity,
+      color: BrisketColors.charcoalElevated,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      child: Row(
+        children: [
+          const Icon(
+            Icons.cloud_off_rounded,
+            color: BrisketColors.warning,
+            size: 20,
+          ),
+          const SizedBox(width: 10),
+          Expanded(child: Text(text, style: const TextStyle(fontSize: 12.5))),
+          if (action != null)
+            TextButton(onPressed: onPressed, child: Text(action)),
+        ],
       ),
     );
   }

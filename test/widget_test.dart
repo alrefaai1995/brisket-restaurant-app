@@ -127,6 +127,44 @@ void main() {
     expect(provider.menuDishes.length, countBefore);
   });
 
+  test('مبيعات اليوم لا تشمل طلبات الأيام السابقة ولا الملغاة', () async {
+    final provider = BrisketProvider(repository: LocalBrisketRepository());
+    await provider.initialize();
+    final now = DateTime.now();
+    GrillOrder order(DateTime at, double price, GrillOrderStatus status) =>
+        GrillOrder(
+          id: '$at$price',
+          orderNumber: '#1',
+          tableId: 't-1',
+          tableCode: 'T1',
+          waiterName: '',
+          items: [
+            OrderLineItem(
+              dishId: 'd',
+              dishName: 'd',
+              unitPriceLyd: price,
+              quantity: 1,
+            ),
+          ],
+          status: status,
+          kitchenNotes: '',
+          createdAt: at,
+          updatedAt: at,
+        );
+    final midnight = DateTime(now.year, now.month, now.day);
+    provider.allOrders = [
+      order(now, 10, GrillOrderStatus.pending),
+      order(midnight, 5, GrillOrderStatus.served),
+      order(now, 100, GrillOrderStatus.cancelled),
+      order(
+        midnight.subtract(const Duration(minutes: 1)),
+        1000,
+        GrillOrderStatus.served,
+      ),
+    ];
+    expect(provider.todaySalesLyd, 15);
+  });
+
   test('كل موظف يرى طاولات ومخزون وطلبات فرعه فقط', () async {
     final provider = BrisketProvider(repository: LocalBrisketRepository());
     await provider.initialize();

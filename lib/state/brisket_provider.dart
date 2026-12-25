@@ -12,6 +12,20 @@ import '../models/restaurant_table.dart';
 import '../models/staff_member.dart';
 import '../services/brisket_repository.dart';
 
+/// حالة الاتصال بالسحابة التي يجب أن يعرفها الموظف.
+enum CloudNotice {
+  none,
+
+  /// التعديل محفوظ على الجهاز وينتظر عودة الإنترنت.
+  pending,
+
+  /// الخادم رفض آخر تعديل، وعُرضت البيانات الفعلية من جديد.
+  rejected,
+
+  /// توقفت متابعة التحديثات من الأجهزة الأخرى.
+  disconnected,
+}
+
 class BrisketProvider extends ChangeNotifier {
   BrisketProvider({required this.repository});
 
@@ -21,8 +35,7 @@ class BrisketProvider extends ChangeNotifier {
   bool isBusy = false;
   String? errorMessage;
 
-  /// آخر تعديل لم يصل إلى السحابة؛ يُعاد إرساله مع أي حفظ لاحق.
-  bool hasUnsavedChanges = false;
+  CloudNotice cloudNotice = CloudNotice.none;
 
   List<StaffMember> allStaff = [];
   List<RestaurantTable> allTables = [];
@@ -89,9 +102,11 @@ class BrisketProvider extends ChangeNotifier {
 
   /// عدد طلبات الشراء المنتظرة في فرع محدد (لتنبيه المدير لما يجري في الفرع الآخر).
   int pendingApprovalCountFor(Branch branch) => allPurchaseOrders
-      .where((po) =>
-          po.branch == branch &&
-          po.status == PurchaseOrderStatus.pendingApproval)
+      .where(
+        (po) =>
+            po.branch == branch &&
+            po.status == PurchaseOrderStatus.pendingApproval,
+      )
       .length;
 
   // إحصائيات فورية
@@ -106,7 +121,9 @@ class BrisketProvider extends ChangeNotifier {
       orders.where((o) => o.status.isActive).toList();
 
   double get todaySalesLyd => orders
-      .where((o) => o.status != GrillOrderStatus.cancelled)
+      .where(
+        (o) => o.status != GrillOrderStatus.cancelled && _isToday(o.createdAt),
+      )
       .fold(0, (sum, o) => sum + o.totalLyd);
 
   double get receivedPurchasesCostLyd => purchaseOrders
@@ -115,6 +132,13 @@ class BrisketProvider extends ChangeNotifier {
 
   double get totalMonthlyPayrollLyd =>
       staff.fold(0, (sum, s) => sum + s.netSalaryLyd);
+
+  static bool _isToday(DateTime time) {
+    final now = DateTime.now();
+    return time.year == now.year &&
+        time.month == now.month &&
+        time.day == now.day;
+  }
 
   int get occupiedTablesCount =>
       tables.where((t) => t.status == TableStatus.occupied).length;
@@ -179,36 +203,107 @@ class BrisketProvider extends ChangeNotifier {
   }
 
   /// لا تنتظر الواجهة أكثر من هذا عند انقطاع الإنترنت؛ الحفظ نفسه يستمر.
-  static const _saveWait = Duration(seconds: 8);
+  static const _networkWait = Duration(seconds: 8);
 
   Future<void> _persist() async {
     final saving = _save();
+    if (!isCloudMode) return saving;
     try {
-      await saving.timeout(_saveWait);
-      _setUnsaved(false);
+      await saving.timeout(_networkWait);
+      if (cloudNotice == CloudNotice.pending) _setNotice(CloudNotice.none);
     } on TimeoutException {
-      _setUnsaved(true);
+      _setNotice(CloudNotice.pending);
       unawaited(
-        saving.then((_) => _setUnsaved(false), onError: (Object _) {}),
+        saving.then((_) {
+          if (cloudNotice == CloudNotice.pending) {
+            _setNotice(CloudNotice.none);
+          }
+        }, onError: _onSaveRejected),
       );
     } catch (e) {
-      debugPrint('تعذر الحفظ: $e');
-      _setUnsaved(true);
+      await _onSaveRejected(e);
     }
   }
 
-  void _setUnsaved(bool value) {
-    if (hasUnsavedChanges == value) return;
-    hasUnsavedChanges = value;
+  /// Firestore يعيد المحاولة وحده عند انقطاع الإنترنت، فالخطأ هنا رفض نهائي:
+  /// نعيد تحميل البيانات الفعلية بدل إبقاء تعديل لم يُحفظ على الشاشة.
+  Future<void> _onSaveRejected(Object error) async {
+    debugPrint('رُفض الحفظ: $error');
+    if (_syncedAs == null) return; // خرج الموظف قبل وصول الرد
+    await reconnect();
+    if (cloudNotice == CloudNotice.none) _setNotice(CloudNotice.rejected);
+  }
+
+  void _setNotice(CloudNotice value) {
+    if (cloudNotice == value) return;
+    cloudNotice = value;
     notifyListeners();
   }
 
-  Future<void> retrySave() => _persist();
+  void dismissCloudNotice() => _setNotice(CloudNotice.none);
+
+  // ===========================================================================
+  // المزامنة الفورية بين الأجهزة
+  // ===========================================================================
+
+  StaffMember? _syncedAs;
+
+  Future<void> _startSync(StaffMember member) async {
+    _syncedAs = member;
+    await repository.startSync(
+      viewer: member,
+      onUpdate: _onCloudUpdate,
+      onError: (e) {
+        debugPrint('توقفت المزامنة: $e');
+        _setNotice(CloudNotice.disconnected);
+      },
+    );
+  }
+
+  Future<void> reconnect() async {
+    final me = _syncedAs;
+    if (me == null) return;
+    try {
+      await _startSync(me).timeout(_networkWait);
+      _setNotice(CloudNotice.none);
+    } catch (e) {
+      debugPrint('تعذر الاتصال: $e');
+      _setNotice(CloudNotice.disconnected);
+    }
+  }
+
+  void _onCloudUpdate(CloudUpdate update) {
+    allStaff = update.staff ?? allStaff;
+    allTables = update.tables ?? allTables;
+    allMenuDishes = update.menuDishes ?? allMenuDishes;
+    allOrders = update.orders ?? allOrders;
+    allMaterials = update.materials ?? allMaterials;
+    allPurchaseOrders = update.purchaseOrders ?? allPurchaseOrders;
+    allAttendance = update.attendance ?? allAttendance;
+    if (update.staff != null) _followMyAccount();
+    notifyListeners();
+  }
+
+  /// إن حذف المدير حسابي أو نقلني أو غيّر دوري وأنا داخل التطبيق.
+  void _followMyAccount() {
+    final before = _syncedAs;
+    if (_currentStaffId == null || before == null) return;
+    final me = currentStaff;
+    if (me == null) {
+      unawaited(logout());
+      return;
+    }
+    final moved = me.role != StaffRole.manager && me.branch != before.branch;
+    if (me.role != before.role || moved) {
+      _syncedAs = me;
+      unawaited(reconnect());
+    }
+  }
 
   /// أول دخول لمدير على قاعدة فارغة: طاولات فارغة ومنيو ومواد برصيد صفر
   /// لكل فرع، بلا موظفين أو طلبات تجريبية.
   Future<void> _loadCloudDataFor(StaffMember member) async {
-    _applySnapshot(await repository.loadAll(viewer: member));
+    await _startSync(member);
     if (member.role != StaffRole.manager) return;
     if (allTables.isEmpty && allMenuDishes.isEmpty && allMaterials.isEmpty) {
       allTables = SeedData.emptyTablesFor(Branch.hawari);
@@ -220,6 +315,35 @@ class BrisketProvider extends ChangeNotifier {
     }
     _addMissingBranches();
     await _persist();
+  }
+
+  final Set<NumberSeries> _reserving = {};
+
+  /// ينفّذ [create] برقم لا يتكرر. يمنع الضغط المزدوج أثناء انتظار الخادم.
+  Future<String?> _withNumber(
+    NumberSeries series,
+    Future<void> Function(int number) create,
+  ) async {
+    if (!isCloudMode) {
+      await create(
+        series == NumberSeries.order ? _orderCounter++ : _poCounter++,
+      );
+      return null;
+    }
+    if (!_reserving.add(series)) return 'جاري إرسال الطلب السابق...';
+    try {
+      final int number;
+      try {
+        number = await repository.reserveNumber(series).timeout(_networkWait);
+      } catch (e) {
+        debugPrint('تعذر حجز الرقم: $e');
+        return 'تعذر إرسال الطلب. تحقق من الإنترنت وحاول مرة أخرى.';
+      }
+      await create(number);
+      return null;
+    } finally {
+      _reserving.remove(series);
+    }
   }
 
   Future<void> _save() async {
@@ -286,21 +410,24 @@ class BrisketProvider extends ChangeNotifier {
   }
 
   Future<void> logout() async {
-    await repository.signOut();
+    _syncedAs = null;
     _currentStaffId = null;
+    await repository.signOut();
     if (isCloudMode) {
-      _applySnapshot(const BrisketSnapshot(
-        staff: [],
-        tables: [],
-        menuDishes: [],
-        orders: [],
-        materials: [],
-        purchaseOrders: [],
-        attendance: [],
-        orderCounter: 1,
-        poCounter: 1,
-      ));
-      hasUnsavedChanges = false;
+      _applySnapshot(
+        const BrisketSnapshot(
+          staff: [],
+          tables: [],
+          menuDishes: [],
+          orders: [],
+          materials: [],
+          purchaseOrders: [],
+          attendance: [],
+          orderCounter: 1,
+          poCounter: 1,
+        ),
+      );
+      cloudNotice = CloudNotice.none;
     }
     notifyListeners();
   }
@@ -425,39 +552,40 @@ class BrisketProvider extends ChangeNotifier {
     if (items.isEmpty) {
       return 'يرجى اختيار صنف واحد على الأقل قبل إرسال الطلب للمطبخ.';
     }
-    final tb = allTables.firstWhere((t) => t.id == tableId);
-    final now = DateTime.now();
-    final newOrder = GrillOrder(
-      id: 'ord-${now.millisecondsSinceEpoch}',
-      branch: tb.branch,
-      orderNumber: '#${_orderCounter++}',
-      tableId: tb.id,
-      tableCode: tb.code,
-      waiterName: currentStaff?.name ?? 'موظف الصالة',
-      items: items,
-      status: GrillOrderStatus.pending,
-      kitchenNotes: kitchenNotes.trim(),
-      createdAt: now,
-      updatedAt: now,
-    );
+    return _withNumber(NumberSeries.order, (number) async {
+      final tb = allTables.firstWhere((t) => t.id == tableId);
+      final now = DateTime.now();
+      final newOrder = GrillOrder(
+        id: 'ord-${now.millisecondsSinceEpoch}',
+        branch: tb.branch,
+        orderNumber: '#$number',
+        tableId: tb.id,
+        tableCode: tb.code,
+        waiterName: currentStaff?.name ?? 'موظف الصالة',
+        items: items,
+        status: GrillOrderStatus.pending,
+        kitchenNotes: kitchenNotes.trim(),
+        createdAt: now,
+        updatedAt: now,
+      );
 
-    allOrders = [newOrder, ...allOrders];
-    allTables = allTables
-        .map(
-          (t) => t.id == tb.id
-              ? t.copyWith(
-                  status: TableStatus.occupied,
-                  activeOrderId: newOrder.id,
-                  guestCount: guestCount > 0 ? guestCount : t.seats,
-                  occupiedSince: t.occupiedSince ?? now,
-                  clearReservation: true,
-                )
-              : t,
-        )
-        .toList();
-    notifyListeners();
-    await _persist();
-    return null;
+      allOrders = [newOrder, ...allOrders];
+      allTables = allTables
+          .map(
+            (t) => t.id == tb.id
+                ? t.copyWith(
+                    status: TableStatus.occupied,
+                    activeOrderId: newOrder.id,
+                    guestCount: guestCount > 0 ? guestCount : t.seats,
+                    occupiedSince: t.occupiedSince ?? now,
+                    clearReservation: true,
+                  )
+                : t,
+          )
+          .toList();
+      notifyListeners();
+      await _persist();
+    });
   }
 
   Future<void> updateOrderStatus(String orderId, GrillOrderStatus next) async {
@@ -579,34 +707,35 @@ class BrisketProvider extends ChangeNotifier {
     if (unitCostLyd <= 0) return 'يرجى إدخال سعر وحدة صحيح بالدينار الليبي.';
     if (supplierName.trim().isEmpty) return 'يرجى إدخال اسم المورّد.';
 
-    final mat = allMaterials.firstWhere((m) => m.id == materialId);
-    final now = DateTime.now();
-    final actor = currentStaff;
-    final autoApproved = actor?.role == StaffRole.manager;
+    return _withNumber(NumberSeries.purchaseOrder, (number) async {
+      final mat = allMaterials.firstWhere((m) => m.id == materialId);
+      final now = DateTime.now();
+      final actor = currentStaff;
+      final autoApproved = actor?.role == StaffRole.manager;
 
-    final po = PurchaseOrder(
-      id: 'po-${now.millisecondsSinceEpoch}',
-      branch: mat.branch,
-      poNumber: 'PO-${now.year}-${(_poCounter++).toString().padLeft(3, '0')}',
-      materialId: mat.id,
-      materialName: mat.name,
-      unit: mat.unit,
-      quantity: quantity,
-      unitCostLyd: unitCostLyd,
-      supplierName: supplierName.trim(),
-      requestedByName: actor?.name ?? 'مسؤول المشتريات',
-      status: autoApproved
-          ? PurchaseOrderStatus.approved
-          : PurchaseOrderStatus.pendingApproval,
-      approvedByName: autoApproved ? actor?.name : null,
-      notes: notes.trim(),
-      createdAt: now,
-    );
+      final po = PurchaseOrder(
+        id: 'po-${now.millisecondsSinceEpoch}',
+        branch: mat.branch,
+        poNumber: 'PO-${now.year}-${number.toString().padLeft(3, '0')}',
+        materialId: mat.id,
+        materialName: mat.name,
+        unit: mat.unit,
+        quantity: quantity,
+        unitCostLyd: unitCostLyd,
+        supplierName: supplierName.trim(),
+        requestedByName: actor?.name ?? 'مسؤول المشتريات',
+        status: autoApproved
+            ? PurchaseOrderStatus.approved
+            : PurchaseOrderStatus.pendingApproval,
+        approvedByName: autoApproved ? actor?.name : null,
+        notes: notes.trim(),
+        createdAt: now,
+      );
 
-    allPurchaseOrders = [po, ...allPurchaseOrders];
-    notifyListeners();
-    await _persist();
-    return null;
+      allPurchaseOrders = [po, ...allPurchaseOrders];
+      notifyListeners();
+      await _persist();
+    });
   }
 
   Future<String?> approvePurchaseOrder(String poId) async {
@@ -638,8 +767,9 @@ class BrisketProvider extends ChangeNotifier {
               ? po.copyWith(
                   status: PurchaseOrderStatus.rejected,
                   approvedByName: currentStaff?.name ?? 'المدير',
-                  rejectionReason:
-                      reason.trim().isEmpty ? 'تم الرفض من قبل الإدارة' : reason.trim(),
+                  rejectionReason: reason.trim().isEmpty
+                      ? 'تم الرفض من قبل الإدارة'
+                      : reason.trim(),
                 )
               : po,
         )
@@ -680,10 +810,13 @@ class BrisketProvider extends ChangeNotifier {
     } catch (e) {
       return 'تعذر تأكيد الاستلام: $e';
     }
-    allPurchaseOrders =
-        allPurchaseOrders.map((p) => p.id == poId ? updatedPo : p).toList();
-    allMaterials =
-        allMaterials.map((m) => m.id == oldMat.id ? updatedMat : m).toList();
+    if (isCloudMode) return null; // التغيير يصل عبر المزامنة
+    allPurchaseOrders = allPurchaseOrders
+        .map((p) => p.id == poId ? updatedPo : p)
+        .toList();
+    allMaterials = allMaterials
+        .map((m) => m.id == oldMat.id ? updatedMat : m)
+        .toList();
     notifyListeners();
     await _persist();
     return null;
@@ -750,7 +883,10 @@ class BrisketProvider extends ChangeNotifier {
     Branch? branch,
   }) async {
     if (!isManager) return 'تعديل الرواتب متاح للمدير فقط.';
-    if (baseSalaryLyd < 0 || overtimeHours < 0 || deductionsLyd < 0 || advancesLyd < 0) {
+    if (baseSalaryLyd < 0 ||
+        overtimeHours < 0 ||
+        deductionsLyd < 0 ||
+        advancesLyd < 0) {
       return 'القيم المالية لا يمكن أن تكون سالبة.';
     }
     allStaff = allStaff
@@ -794,7 +930,9 @@ class BrisketProvider extends ChangeNotifier {
     if (allStaff.any((s) => s.pin == pin.trim())) {
       return 'رمز PIN مستخدم بالفعل لموظف آخر.';
     }
-    if (baseSalaryLyd <= 0) return 'يرجى إدخال راتب أساسي صحيح بالدينار الليبي.';
+    if (baseSalaryLyd <= 0) {
+      return 'يرجى إدخال راتب أساسي صحيح بالدينار الليبي.';
+    }
 
     if (isCloudMode) {
       if (email.trim().isEmpty) return 'البريد الإلكتروني مطلوب لدخول الموظف.';
@@ -872,7 +1010,9 @@ class BrisketProvider extends ChangeNotifier {
             (d) => d.id == existingId
                 ? d.copyWith(
                     name: name.trim(),
-                    category: category.trim().isEmpty ? 'مشويات فحم' : category.trim(),
+                    category: category.trim().isEmpty
+                        ? 'مشويات فحم'
+                        : category.trim(),
                     priceLyd: priceLyd,
                     prepMinutes: prepMinutes > 0 ? prepMinutes : 10,
                     available: available,
@@ -899,9 +1039,7 @@ class BrisketProvider extends ChangeNotifier {
 
   Future<void> toggleDishAvailability(String dishId) async {
     allMenuDishes = allMenuDishes
-        .map(
-          (d) => d.id == dishId ? d.copyWith(available: !d.available) : d,
-        )
+        .map((d) => d.id == dishId ? d.copyWith(available: !d.available) : d)
         .toList();
     notifyListeners();
     await _persist();

@@ -29,12 +29,47 @@ class BrisketSnapshot {
   final int poCounter;
 }
 
+/// تحديث وارد من السحابة؛ الحقول الفارغة لم تتغيّر.
+class CloudUpdate {
+  const CloudUpdate({
+    this.staff,
+    this.tables,
+    this.menuDishes,
+    this.orders,
+    this.materials,
+    this.purchaseOrders,
+    this.attendance,
+  });
+
+  final List<StaffMember>? staff;
+  final List<RestaurantTable>? tables;
+  final List<GrillDish>? menuDishes;
+  final List<GrillOrder>? orders;
+  final List<RawMaterial>? materials;
+  final List<PurchaseOrder>? purchaseOrders;
+  final List<AttendanceRecord>? attendance;
+}
+
+enum NumberSeries { order, purchaseOrder }
+
 /// عقد موحّد للوصول للبيانات — يُنفّذ عبر Firebase Firestore أو محلياً للتجربة الفورية.
 abstract class BrisketRepository {
   bool get isCloudMode;
 
-  /// [viewer] مطلوب في السحابة: يحدد ما يحق له قراءته. الوضع المحلي يتجاهله.
-  Future<BrisketSnapshot> loadAll({StaffMember? viewer});
+  /// الوضع المحلي فقط؛ السحابة تستخدم [startSync].
+  Future<BrisketSnapshot> loadAll();
+
+  /// يتابع ما يحق لـ[viewer] قراءته ويبلّغ [onUpdate] بكل تغيير من أي جهاز.
+  /// يكتمل بعد وصول البيانات الأولى كاملة. [onError] لانقطاع المتابعة بعدها.
+  Future<void> startSync({
+    required StaffMember viewer,
+    required void Function(CloudUpdate update) onUpdate,
+    required void Function(Object error) onError,
+  });
+
+  /// رقم تسلسلي لا يتكرر بين الأجهزة.
+  Future<int> reserveNumber(NumberSeries series);
+
   Future<void> saveSnapshot(BrisketSnapshot snapshot);
   Future<void> resetToSeedData();
 

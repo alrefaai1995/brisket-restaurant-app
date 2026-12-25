@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { after, before, beforeEach, test } from 'node:test';
 import {
@@ -6,7 +7,7 @@ import {
   initializeTestEnvironment,
 } from '@firebase/rules-unit-testing';
 import {
-  collection, deleteDoc, doc, getDoc, getDocs, increment, query, runTransaction,
+  collection, deleteDoc, doc, getDoc, getDocs, increment, onSnapshot, query, runTransaction,
   setDoc, updateDoc, where, writeBatch,
 } from 'firebase/firestore';
 
@@ -97,6 +98,34 @@ test('الصالة: إرسال طلب كما يكتبه التطبيق، ولف�
   await assertFails(updateDoc(doc(db, 'orders/rahba'), { items: [{ quantity: 0 }] }));
   await assertFails(updateDoc(doc(db, 'meta/counters'), { orderCounter: 1 }));
   await assertFails(updateDoc(doc(db, 'menu_dishes/rahba'), { priceLyd: 1 }));
+});
+
+test('حجز رقم الطلب من جهازين معاً لا يتكرر', async () => {
+  const reserve = (uid) => {
+    const db = as(uid);
+    const ref = doc(db, 'meta/counters');
+    return runTransaction(db, async (tx) => {
+      const number = (await tx.get(ref)).data().orderCounter;
+      tx.update(ref, { orderCounter: number + 1 });
+      return number;
+    });
+  };
+  const numbers = await Promise.all([reserve('waiter'), reserve('boss'), reserve('waiter')]);
+  assert.deepEqual(numbers.sort(), [10, 11, 12]);
+});
+
+test('طلب الصالة يصل إلى متابعة المطبخ فوراً', async () => {
+  const mine = query(collection(as('kitchen'), 'orders'), where('branch', '==', 'rahba'));
+  const arrived = new Promise((resolve, reject) => {
+    const stop = onSnapshot(mine, (snap) => {
+      if (snap.docs.some((d) => d.id === 'live')) {
+        stop();
+        resolve();
+      }
+    }, reject);
+  });
+  await setDoc(doc(as('waiter'), 'orders/live'), { branch: 'rahba', status: 'pending', items: [] });
+  await arrived;
 });
 
 test('المطبخ: حالة الطلب والتوفّر والاستهلاك وإلغاء الطلب', async () => {
