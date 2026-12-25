@@ -120,11 +120,16 @@ class BrisketProvider extends ChangeNotifier {
   List<GrillOrder> get activeKitchenOrders =>
       orders.where((o) => o.status.isActive).toList();
 
-  double get todaySalesLyd => orders
-      .where(
-        (o) => o.status != GrillOrderStatus.cancelled && _isToday(o.createdAt),
-      )
-      .fold(0, (sum, o) => sum + o.totalLyd);
+  double get todaySalesLyd {
+    final dayStart = businessDayStart(DateTime.now());
+    return orders
+        .where(
+          (o) =>
+              o.status != GrillOrderStatus.cancelled &&
+              !o.createdAt.isBefore(dayStart),
+        )
+        .fold(0, (sum, o) => sum + o.totalLyd);
+  }
 
   double get receivedPurchasesCostLyd => purchaseOrders
       .where((po) => po.status == PurchaseOrderStatus.received)
@@ -133,12 +138,16 @@ class BrisketProvider extends ChangeNotifier {
   double get totalMonthlyPayrollLyd =>
       staff.fold(0, (sum, s) => sum + s.netSalaryLyd);
 
-  static bool _isToday(DateTime time) {
-    final now = DateTime.now();
-    return time.year == now.year &&
-        time.month == now.month &&
-        time.day == now.day;
-  }
+  /// يبدأ يوم العمل الساعة 5 صباحاً، فتُحسب طلبات ما بعد منتصف الليل على
+  /// اليوم السابق.
+  static const _dayStartHour = 5;
+
+  static DateTime businessDayStart(DateTime now) => DateTime(
+    now.year,
+    now.month,
+    now.hour < _dayStartHour ? now.day - 1 : now.day,
+    _dayStartHour,
+  );
 
   int get occupiedTablesCount =>
       tables.where((t) => t.status == TableStatus.occupied).length;

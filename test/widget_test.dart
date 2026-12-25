@@ -151,18 +151,28 @@ void main() {
           createdAt: at,
           updatedAt: at,
         );
-    final midnight = DateTime(now.year, now.month, now.day);
+    final dayStart = BrisketProvider.businessDayStart(now);
     provider.allOrders = [
       order(now, 10, GrillOrderStatus.pending),
-      order(midnight, 5, GrillOrderStatus.served),
+      order(dayStart, 5, GrillOrderStatus.served),
       order(now, 100, GrillOrderStatus.cancelled),
       order(
-        midnight.subtract(const Duration(minutes: 1)),
+        dayStart.subtract(const Duration(minutes: 1)),
         1000,
         GrillOrderStatus.served,
       ),
     ];
     expect(provider.todaySalesLyd, 15);
+  });
+
+  test('يوم العمل يبدأ الساعة 5 صباحاً', () {
+    DateTime start(int day, int hour, [int minute = 0]) =>
+        BrisketProvider.businessDayStart(DateTime(2026, 1, day, hour, minute));
+    expect(start(10, 23), DateTime(2026, 1, 10, 5));
+    expect(start(11, 2), DateTime(2026, 1, 10, 5));
+    expect(start(11, 4, 59), DateTime(2026, 1, 10, 5));
+    expect(start(11, 5), DateTime(2026, 1, 11, 5));
+    expect(start(1, 1), DateTime(2025, 12, 31, 5));
   });
 
   test('كل موظف يرى طاولات ومخزون وطلبات فرعه فقط', () async {
