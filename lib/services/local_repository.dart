@@ -32,7 +32,7 @@ class LocalBrisketRepository implements BrisketRepository {
       );
 
   @override
-  Future<BrisketSnapshot> loadAll() async {
+  Future<BrisketSnapshot> loadAll({StaffMember? viewer}) async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(_storageKey);
     if (raw == null || raw.isEmpty) {
@@ -119,11 +119,11 @@ class LocalBrisketRepository implements BrisketRepository {
   }
 
   @override
-  Future<void> registerStaffAuthAccount({
+  Future<StaffMember> registerStaffAuthAccount({
     required StaffMember member,
     required String password,
   }) async {
-    // يُحفظ في SharedPreferences عبر saveSnapshot
+    return member; // يُحفظ في SharedPreferences عبر saveSnapshot
   }
 
   @override

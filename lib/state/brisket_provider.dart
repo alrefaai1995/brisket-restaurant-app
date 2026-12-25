@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
 import '../data/seed_data.dart';
@@ -18,6 +20,9 @@ class BrisketProvider extends ChangeNotifier {
   bool isInitializing = true;
   bool isBusy = false;
   String? errorMessage;
+
+  /// آخر تعديل لم يصل إلى السحابة؛ يُعاد إرساله مع أي حفظ لاحق.
+  bool hasUnsavedChanges = false;
 
   List<StaffMember> allStaff = [];
   List<RestaurantTable> allTables = [];
@@ -117,6 +122,12 @@ class BrisketProvider extends ChangeNotifier {
   int get onShiftStaffCount => staff.where((s) => s.onShift).length;
 
   Future<void> initialize() async {
+    if (isCloudMode) {
+      // قواعد الحماية تمنع أي قراءة قبل الدخول، فالتحميل يتم بعده
+      isInitializing = false;
+      notifyListeners();
+      return;
+    }
     isInitializing = true;
     errorMessage = null;
     notifyListeners();
@@ -141,7 +152,7 @@ class BrisketProvider extends ChangeNotifier {
     allAttendance = List.of(snap.attendance);
     _orderCounter = snap.orderCounter;
     _poCounter = snap.poCounter;
-    _addMissingBranches();
+    if (!isCloudMode) _addMissingBranches();
   }
 
   /// بيانات محفوظة قبل دعم الفروع: كلها تخص الهواري، فنجهّز للفرع الجديد طاولات
@@ -167,7 +178,51 @@ class BrisketProvider extends ChangeNotifier {
     }
   }
 
+  /// لا تنتظر الواجهة أكثر من هذا عند انقطاع الإنترنت؛ الحفظ نفسه يستمر.
+  static const _saveWait = Duration(seconds: 8);
+
   Future<void> _persist() async {
+    final saving = _save();
+    try {
+      await saving.timeout(_saveWait);
+      _setUnsaved(false);
+    } on TimeoutException {
+      _setUnsaved(true);
+      unawaited(
+        saving.then((_) => _setUnsaved(false), onError: (Object _) {}),
+      );
+    } catch (e) {
+      debugPrint('تعذر الحفظ: $e');
+      _setUnsaved(true);
+    }
+  }
+
+  void _setUnsaved(bool value) {
+    if (hasUnsavedChanges == value) return;
+    hasUnsavedChanges = value;
+    notifyListeners();
+  }
+
+  Future<void> retrySave() => _persist();
+
+  /// أول دخول لمدير على قاعدة فارغة: طاولات فارغة ومنيو ومواد برصيد صفر
+  /// لكل فرع، بلا موظفين أو طلبات تجريبية.
+  Future<void> _loadCloudDataFor(StaffMember member) async {
+    _applySnapshot(await repository.loadAll(viewer: member));
+    if (member.role != StaffRole.manager) return;
+    if (allTables.isEmpty && allMenuDishes.isEmpty && allMaterials.isEmpty) {
+      allTables = SeedData.emptyTablesFor(Branch.hawari);
+      allMenuDishes = List.of(SeedData.grillMenu);
+      allMaterials = SeedData.initialMaterials()
+          .where((m) => m.branch == Branch.hawari)
+          .map((m) => m.copyWith(currentQty: 0))
+          .toList();
+    }
+    _addMissingBranches();
+    await _persist();
+  }
+
+  Future<void> _save() async {
     await repository.saveSnapshot(
       BrisketSnapshot(
         staff: allStaff,
@@ -214,6 +269,7 @@ class BrisketProvider extends ChangeNotifier {
       if (matched == null) {
         return 'بيانات الدخول غير صحيحة أو الحساب غير مسجّل في فريق Brisket.';
       }
+      if (isCloudMode) await _loadCloudDataFor(matched);
       _signInAs(matched);
       return null;
     } catch (e) {
@@ -232,6 +288,20 @@ class BrisketProvider extends ChangeNotifier {
   Future<void> logout() async {
     await repository.signOut();
     _currentStaffId = null;
+    if (isCloudMode) {
+      _applySnapshot(const BrisketSnapshot(
+        staff: [],
+        tables: [],
+        menuDishes: [],
+        orders: [],
+        materials: [],
+        purchaseOrders: [],
+        attendance: [],
+        orderCounter: 1,
+        poCounter: 1,
+      ));
+      hasUnsavedChanges = false;
+    }
     notifyListeners();
   }
 
@@ -602,16 +672,19 @@ class BrisketProvider extends ChangeNotifier {
       updatedAt: now,
     );
 
+    try {
+      await repository.receivePurchaseOrderAtomically(
+        updatedPo: updatedPo,
+        updatedMaterial: updatedMat,
+      );
+    } catch (e) {
+      return 'تعذر تأكيد الاستلام: $e';
+    }
     allPurchaseOrders =
         allPurchaseOrders.map((p) => p.id == poId ? updatedPo : p).toList();
     allMaterials =
         allMaterials.map((m) => m.id == oldMat.id ? updatedMat : m).toList();
     notifyListeners();
-
-    await repository.receivePurchaseOrderAtomically(
-      updatedPo: updatedPo,
-      updatedMaterial: updatedMat,
-    );
     await _persist();
     return null;
   }
@@ -723,7 +796,14 @@ class BrisketProvider extends ChangeNotifier {
     }
     if (baseSalaryLyd <= 0) return 'يرجى إدخال راتب أساسي صحيح بالدينار الليبي.';
 
-    final created = StaffMember(
+    if (isCloudMode) {
+      if (email.trim().isEmpty) return 'البريد الإلكتروني مطلوب لدخول الموظف.';
+      if (password.trim().length < 6) {
+        return 'كلمة المرور يجب ألا تقل عن 6 أحرف.';
+      }
+    }
+
+    var created = StaffMember(
       id: 'st-${DateTime.now().millisecondsSinceEpoch}',
       branch: branch ?? activeBranch,
       name: name.trim(),
@@ -742,11 +822,15 @@ class BrisketProvider extends ChangeNotifier {
       advancesLyd: 0,
     );
 
-    if (repository.isCloudMode && password.trim().length >= 6) {
-      await repository.registerStaffAuthAccount(
-        member: created,
-        password: password.trim(),
-      );
+    if (isCloudMode) {
+      try {
+        created = await repository.registerStaffAuthAccount(
+          member: created,
+          password: password.trim(),
+        );
+      } catch (e) {
+        return 'تعذر إنشاء حساب الموظف: $e';
+      }
     }
 
     allStaff = [...allStaff, created];
@@ -832,6 +916,7 @@ class BrisketProvider extends ChangeNotifier {
   }
 
   Future<void> resetDemoData() async {
+    if (isCloudMode) return;
     isBusy = true;
     notifyListeners();
     try {

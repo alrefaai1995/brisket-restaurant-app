@@ -257,7 +257,7 @@ class _AttendancePayrollScreenState extends State<AttendancePayrollScreen> {
     final emailCtrl = TextEditingController();
     final phoneCtrl = TextEditingController();
     final pinCtrl = TextEditingController();
-    final passCtrl = TextEditingController(text: '123456');
+    final passCtrl = TextEditingController();
     final salaryCtrl = TextEditingController(text: '1600');
     StaffRole role = StaffRole.waiter;
     ShiftType shift = ShiftType.evening;
@@ -400,6 +400,15 @@ class _AttendancePayrollScreenState extends State<AttendancePayrollScreen> {
                     hintText: 'staff@brisket.ly',
                   ),
                 ),
+                if (context.read<BrisketProvider>().isCloudMode) ...[
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: passCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'كلمة مرور الدخول (6 أحرف على الأقل)',
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 12),
                 ElevatedButton(
                   onPressed: () async {

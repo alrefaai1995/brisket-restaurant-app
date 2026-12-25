@@ -310,7 +310,7 @@ class _HomeShellState extends State<HomeShell> {
                     ],
                   ),
                 ),
-              if (provider.isManager)
+              if (provider.isManager && !provider.isCloudMode)
                 const PopupMenuItem(
                   value: 'reset',
                   child: Row(
@@ -338,6 +338,21 @@ class _HomeShellState extends State<HomeShell> {
       ),
       body: Column(
         children: [
+          if (provider.hasUnsavedChanges)
+            MaterialBanner(
+              backgroundColor: BrisketColors.charcoalElevated,
+              leading: const Icon(
+                Icons.cloud_off_rounded,
+                color: BrisketColors.warning,
+              ),
+              content: const Text('آخر التعديلات لم تُحفظ بعد.'),
+              actions: [
+                TextButton(
+                  onPressed: provider.retrySave,
+                  child: const Text('إعادة المحاولة'),
+                ),
+              ],
+            ),
           if (provider.isManager) const _BranchSwitcher(),
           Expanded(
             // مفتاح الفرع يصفّر عوامل التصفية وأي حالة محلية عند تبديل الفرع

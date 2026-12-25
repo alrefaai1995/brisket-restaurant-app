@@ -33,7 +33,8 @@ class BrisketSnapshot {
 abstract class BrisketRepository {
   bool get isCloudMode;
 
-  Future<BrisketSnapshot> loadAll();
+  /// [viewer] مطلوب في السحابة: يحدد ما يحق له قراءته. الوضع المحلي يتجاهله.
+  Future<BrisketSnapshot> loadAll({StaffMember? viewer});
   Future<void> saveSnapshot(BrisketSnapshot snapshot);
   Future<void> resetToSeedData();
 
@@ -43,7 +44,8 @@ abstract class BrisketRepository {
     required List<StaffMember> knownStaff,
   });
 
-  Future<void> registerStaffAuthAccount({
+  /// يعيد الموظف بمعرّفه النهائي (uid في Firebase).
+  Future<StaffMember> registerStaffAuthAccount({
     required StaffMember member,
     required String password,
   });
