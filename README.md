@@ -59,3 +59,5 @@ cd firestore-tests && npm install && npm test
 flutter build apk --release
 # المسار الناتج: build/app/outputs/flutter-apk/app-release.apk
 ```
+
+للتوقيع بالمفتاح الدائم ضع `brisket-release.jks` و`key.properties` داخل مجلد `android/` قبل البناء. لا يُرفعان إلى Git أبداً، وبدونهما يُوقَّع الملف بمفتاح تجربة لا يصلح للتحديثات.

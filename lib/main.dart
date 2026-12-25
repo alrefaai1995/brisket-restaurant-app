@@ -41,7 +41,7 @@ class BrisketApp extends StatelessWidget {
     return ChangeNotifierProvider(
       create: (_) => BrisketProvider(repository: repository)..initialize(),
       child: MaterialApp(
-        title: 'Brisket — إدارة مطعم المشويات',
+        title: 'بيت الشواء',
         debugShowCheckedModeBanner: false,
         locale: const Locale('ar'),
         supportedLocales: const [Locale('ar')],
