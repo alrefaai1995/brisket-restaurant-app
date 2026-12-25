@@ -8,13 +8,14 @@
   <meta name="theme-color" content="#0A0807" />
   <link rel="icon" href="assets/img/favicon.png" type="image/png" sizes="64x64" />
   <link rel="apple-touch-icon" href="assets/img/apple-touch-icon.png" />
-  <!-- قبل النشر: استبدل https://SITE-DOMAIN بعنوان الموقع، فواتساب وفيسبوك لا يعرضان الصورة إلا برابط كامل -->
+  <link rel="canonical" href="https://brisket.ly/" />
+  <meta property="og:url" content="https://brisket.ly/" />
   <meta property="og:type" content="website" />
   <meta property="og:locale" content="ar_LY" />
   <meta property="og:site_name" content="بيت الشواء | Grill House" />
   <meta property="og:title" content="بيت الشواء | Grill House — بنغازي" />
   <meta property="og:description" content="بيت الشواء في بنغازي: مشويات على الفحم وبريسكت مدخن في فرعي الهواري والرحبة، مع حلواني أصايل وقصاب الرفاعي. المنيو والعناوين وساعات العمل وأرقام التواصل." />
-  <meta property="og:image" content="https://SITE-DOMAIN/assets/img/share.jpg" />
+  <meta property="og:image" content="https://brisket.ly/assets/img/share.jpg" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
@@ -1233,7 +1234,7 @@
         tag: { ar: 'خبرة عائلية في اللحوم منذ 1978', en: 'Family Craft Since 1978' },
         name: { ar: 'قصاب الرفاعي', en: 'Al-Refai Butcher' },
         address: { ar: 'بلعون، شارع المعهد الصحي بجوار مسجد بوعود، بنغازي', en: 'Beloun, Health Institute St. near Bououd Mosque, Benghazi' },
-        hours: { ar: 'مفتوح يومياً — بلعون، بنغازي', en: 'Open Daily — Beloun, Benghazi' },
+        hours: { ar: 'غالباً من 8:00 صباحاً إلى 10:00 مساءً', en: 'Usually 8:00 AM – 10:00 PM' },
         phone: '0926105222',
         phone2: '',
         facebook: 'https://www.facebook.com/share/1CmfnFfh8p/',
@@ -1258,15 +1259,17 @@
     ];
 
     // ساعات العمل بالدقائق من منتصف الليل، ومفاتيح الأيام 0 (الأحد) إلى 6 (السبت).
-    // الفرع غير المذكور هنا لا تظهر له حالة: ساعات قصاب الرفاعي غير محددة بعد.
     const daily = (open, close) => Array(7).fill([open * 60, close * 60]);
     const hawariHours = daily(13, 23.5).map((h, day) => day === 5 ? [14 * 60, 23.5 * 60] : h);
     const openingHours = {
       'brisket-hawari': hawariHours,
       'brisket-rahba': daily(12, 24),
       'asayel-hawari': hawariHours,
-      'asayel': daily(11, 23)
+      'asayel': daily(11, 23),
+      'refai': daily(8, 22)
     };
+    // فروع بلا دوام ثابت: تُعرض حالتها بصيغة "غالباً"
+    const approximateHours = ['refai'];
 
     // الوقت في ليبيا مهما كان توقيت جهاز الزائر (UTC+2 طوال السنة)
     function libyaNow() {
@@ -1284,19 +1287,22 @@
       const hours = openingHours[venueId];
       if (!hours) return null;
       const isAr = currentLang === 'ar';
+      const usually = approximateHours.includes(venueId);
       const { day, minutes } = libyaNow();
       const [open, close] = hours[day];
       if (minutes >= open && minutes < close) {
         const until = close === 24 * 60 ? (isAr ? 'منتصف الليل' : 'midnight') : formatClock(close);
-        return { open: true, text: isAr ? `مفتوح الآن · حتى ${until}` : `Open now · until ${until}` };
+        return { open: true, text: isAr
+          ? `${usually ? 'مفتوح غالباً' : 'مفتوح الآن'} · حتى ${until}`
+          : `${usually ? 'Usually open' : 'Open now'} · until ${until}` };
       }
       const today = minutes < open;
       const at = formatClock(today ? open : hours[(day + 1) % 7][0]);
       return {
         open: false,
         text: isAr
-          ? `مغلق · يفتح ${today ? 'اليوم' : 'غداً'} ${at}`
-          : `Closed · opens ${today ? 'today' : 'tomorrow'} ${at}`
+          ? `${usually ? 'مغلق غالباً' : 'مغلق'} · يفتح ${today ? 'اليوم' : 'غداً'} ${at}`
+          : `${usually ? 'Usually closed' : 'Closed'} · opens ${today ? 'today' : 'tomorrow'} ${at}`
       };
     }
 
